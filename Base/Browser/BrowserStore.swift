@@ -84,6 +84,7 @@ final class BrowserStore {
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
+        ContextMenuBridge.install(in: configuration)
         if let profile = profile(id: profileID) {
             for hook in configurationHooks { hook(configuration, profile) }
         }
@@ -157,7 +158,11 @@ final class BrowserStore {
         tab.owner = self
         insert(tab, into: space, after: anchor)
         emit(.opened(tab))
-        if select { self.select(tab) }
+        if select {
+            self.select(tab)
+        } else if url != nil {
+            _ = webView(for: tab) // background tabs start loading right away
+        }
         scheduleSave()
         return tab
     }

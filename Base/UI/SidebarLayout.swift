@@ -31,6 +31,7 @@ struct SidebarLayout: View {
                 .padding(.vertical, 8)
                 .padding(.trailing, 8)
                 .padding(.leading, mode == .docked ? width : 8)
+                .zIndex(1)
 
             SidebarPanel(isFloating: isFloating)
                 .frame(width: width)
@@ -46,6 +47,7 @@ struct SidebarLayout: View {
                 .offset(x: mode == .hidden ? -(width + 24) : 0)
                 .allowsHitTesting(mode != .hidden)
                 .onHover { if !store.isSidebarVisible { updatePeek($0) } }
+                .zIndex(isFloating ? 2 : 0)
 
             if mode == .hidden {
                 // Invisible strip along the window's leading edge that reveals the sidebar on hover.
@@ -54,6 +56,7 @@ struct SidebarLayout: View {
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onHover { if $0 { updatePeek(true) } }
+                    .zIndex(3)
             }
         }
         .background { SpaceTintBackground() }

@@ -46,7 +46,7 @@ final class Tab: Identifiable {
     /// Returns the live web view, creating (and restoring) it if needed.
     func ensureWebView(configuration: () -> WKWebViewConfiguration) -> WKWebView {
         if let webView { return webView }
-        let webView = WKWebView(frame: .zero, configuration: configuration())
+        let webView = BrowserWebView(frame: .zero, configuration: configuration())
         attach(webView)
         if let state = pendingInteractionState {
             webView.interactionState = state
@@ -67,6 +67,7 @@ final class Tab: Identifiable {
         webView.allowsMagnification = true
         webView.isInspectable = true
         webView.customUserAgent = Tab.userAgent
+        (webView as? BrowserWebView)?.tab = self
         self.webView = webView
         isSuspended = false
         observe(webView)
@@ -197,7 +198,7 @@ private final class TabWebDelegate: NSObject, WKNavigationDelegate, WKUIDelegate
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let tab, let store = tab.owner else { return nil }
-        let newWebView = WKWebView(frame: .zero, configuration: configuration)
+        let newWebView = BrowserWebView(frame: .zero, configuration: configuration)
         store.adoptTab(webView: newWebView, url: navigationAction.request.url, after: tab)
         return newWebView
     }

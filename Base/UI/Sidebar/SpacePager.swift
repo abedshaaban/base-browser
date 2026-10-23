@@ -16,12 +16,15 @@ struct SpacePager: View {
                 ForEach(spaces) { space in
                     SpaceTabList(space: space)
                         .frame(width: width, height: geo.size.height)
+                        // Off-screen pages must not catch clicks meant for the web page beside the sidebar.
+                        .allowsHitTesting(space.id == store.activeSpaceID)
                 }
             }
             .offset(x: -CGFloat(index) * width + displayedOffset(index: index, count: spaces.count, width: width))
             .animation(.snappy(duration: 0.3), value: index)
         }
         .clipped()
+        .contentShape(Rectangle())
     }
 
     /// Rubber-bands when there is no space to swipe to.
