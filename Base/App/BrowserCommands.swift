@@ -31,7 +31,7 @@ struct BrowserCommands: Commands {
         }
 
         CommandMenu("Spaces") {
-            Button("New Space") { store.addSpace(name: "Space \(store.spaces.count + 1)") }
+            Button("New Space…") { store.presentSpaceEditor(.create) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Next Space") { store.selectAdjacentSpace(offset: 1) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
@@ -45,7 +45,7 @@ struct BrowserCommands: Commands {
         }
 
         CommandGroup(after: .toolbar) {
-            Button("Toggle Sidebar") { withAnimation(.snappy) { store.isSidebarVisible.toggle() } }
+            Button("Toggle Sidebar") { store.toggleSidebar() }
                 .keyboardShortcut("s")
             Button("Toggle Layout (Sidebar / Top Bar)") {
                 store.layoutMode = store.layoutMode == .sidebar ? .topBar : .sidebar

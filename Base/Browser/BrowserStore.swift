@@ -20,6 +20,9 @@ final class BrowserStore {
     /// Command bar (⌘T / ⌘L) presentation, owned by the CommandBar feature.
     var commandBar = CommandBarState()
 
+    /// Create / edit space pop-up presentation.
+    var spaceEditor: SpaceEditorRequest?
+
     /// Hooks other features (e.g. extensions) use to customize every new web view configuration.
     @ObservationIgnored var configurationHooks: [(WKWebViewConfiguration, Profile) -> Void] = []
 

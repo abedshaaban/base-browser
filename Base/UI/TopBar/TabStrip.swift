@@ -118,8 +118,8 @@ struct SpaceSwitcher: View {
                 }
             }
             Divider()
-            Button("New Space") { store.addSpace(name: "Space \(store.spaces.count + 1)") }
-            SettingsLink { Text("Edit Spaces…") }
+            Button("New Space…") { store.presentSpaceEditor(.create) }
+            Button("Edit “\(active.name)”…") { store.presentSpaceEditor(.edit(active.id)) }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: active.icon)

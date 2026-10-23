@@ -13,61 +13,64 @@ struct SidebarLayout: View {
 
     private var width: CGFloat { CGFloat(storedWidth.clamped(to: Self.widthRange)) }
 
+    /// The panel is never removed from the hierarchy: it slides between docked, floating and hidden,
+    /// so toggling doesn't rebuild the tab list and the animation stays smooth.
+    private enum Mode { case docked, floating, hidden }
+
+    private var mode: Mode {
+        if store.isSidebarVisible { return .docked }
+        return isPeeking ? .floating : .hidden
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            if store.isSidebarVisible {
-                SidebarPanel()
-                    .frame(width: width)
-                    .overlay(alignment: .trailing) { SidebarResizeHandle(width: $storedWidth) }
-                    .transition(.move(edge: .leading))
-            }
+        let mode = mode
+        let isFloating = mode == .floating
+        ZStack(alignment: .leading) {
             ContentArea()
                 .background(RoundedRectangle(cornerRadius: 8).fill(.background).shadow(color: .black.opacity(0.18), radius: 2, y: 1))
                 .padding(.vertical, 8)
                 .padding(.trailing, 8)
-                .padding(.leading, store.isSidebarVisible ? 0 : 8)
-        }
-        .overlay(alignment: .leading) {
-            if !store.isSidebarVisible { peekLayer }
-        }
-        .background { SpaceTintBackground() }
-        .background(TrafficLightsVisibility(isVisible: store.isSidebarVisible || isPeeking))
-        .onChange(of: store.isSidebarVisible) { isPeeking = false }
-    }
+                .padding(.leading, mode == .docked ? width : 8)
 
-    private var peekLayer: some View {
-        ZStack(alignment: .leading) {
-            if isPeeking {
-                SidebarPanel(isFloating: true)
-                    .frame(width: width)
-                    .background { SpaceTintBackground() }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.1)))
-                    .shadow(color: .black.opacity(0.25), radius: 18, x: 4)
-                    .padding([.vertical, .leading], 6)
-                    .onHover(perform: updatePeek)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            } else {
-                // Invisible strip over the content's leading margin.
+            SidebarPanel(isFloating: isFloating)
+                .frame(width: width)
+                .frame(maxHeight: .infinity)
+                .background { if isFloating { SpaceTintBackground() } }
+                .clipShape(RoundedRectangle(cornerRadius: isFloating ? 12 : 0))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(isFloating ? 0.1 : 0)))
+                .shadow(color: .black.opacity(isFloating ? 0.25 : 0), radius: 18, x: 4)
+                .overlay(alignment: .trailing) {
+                    if mode == .docked { SidebarResizeHandle(width: $storedWidth) }
+                }
+                .padding(isFloating ? 6 : 0)
+                .offset(x: mode == .hidden ? -(width + 24) : 0)
+                .allowsHitTesting(mode != .hidden)
+                .onHover { if !store.isSidebarVisible { updatePeek($0) } }
+
+            if mode == .hidden {
+                // Invisible strip along the window's leading edge that reveals the sidebar on hover.
                 Color.clear
                     .frame(width: 8)
+                    .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onHover { if $0 { updatePeek(true) } }
             }
         }
-        .frame(maxHeight: .infinity)
+        .background { SpaceTintBackground() }
+        .background(TrafficLightsVisibility(isVisible: mode != .hidden))
+        .onChange(of: store.isSidebarVisible) { isPeeking = false }
     }
 
     private func updatePeek(_ hovering: Bool) {
         hidePeekTask?.cancel()
         if hovering {
-            withAnimation(.snappy(duration: 0.25)) { isPeeking = true }
+            withAnimation(.sidebar) { isPeeking = true }
         } else {
             // Small grace period so brushing past the edge doesn't flicker the panel away.
             hidePeekTask = Task {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled else { return }
-                withAnimation(.snappy(duration: 0.25)) { isPeeking = false }
+                withAnimation(.sidebar) { isPeeking = false }
             }
         }
     }
@@ -148,8 +151,16 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
         }
 
         private func apply() {
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window?.standardWindowButton(kind)?.isHidden = !isTrafficLightsVisible
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { window?.standardWindowButton($0) }
+            let visible = isTrafficLightsVisible
+            if visible { buttons.forEach { $0.isHidden = false } }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                buttons.forEach { $0.animator().alphaValue = visible ? 1 : 0 }
+            } completionHandler: { [weak self] in
+                guard let self, !self.isTrafficLightsVisible else { return }
+                buttons.forEach { $0.isHidden = true }
             }
         }
     }

@@ -9,10 +9,6 @@ final class SidebarState {
     var draggingTabID: UUID?
     /// Horizontal offset of an in-progress two-finger swipe between spaces.
     var swipeOffset: CGFloat = 0
-    /// Space whose editor popover is open.
-    var editingSpaceID: UUID?
-    /// Space waiting for a name for a new profile.
-    var newProfileSpaceID: UUID?
     /// Space awaiting delete confirmation.
     var deletingSpaceID: UUID?
 }
@@ -70,7 +66,7 @@ struct SidebarTopRow: View {
         HStack(spacing: 2) {
             Color.clear.frame(width: 70) // traffic lights
             ToolbarIconButton(systemImage: "sidebar.left", help: "Toggle Sidebar (⌘S)") {
-                withAnimation(.snappy) { store.isSidebarVisible.toggle() }
+                store.toggleSidebar()
             }
             Spacer(minLength: 0)
             ToolbarIconButton(systemImage: "arrow.left", help: "Back", isEnabled: tab?.canGoBack ?? false) {

@@ -11,6 +11,7 @@ struct BrowserWindow: View {
             case .topBar: TopBarLayout()
             }
         }
+        .overlay { SpaceEditorOverlay() }
         .overlay { CommandBarOverlay() }
         .frame(minWidth: 640, minHeight: 400)
         .ignoresSafeArea()

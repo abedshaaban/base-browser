@@ -203,10 +203,10 @@ extension CommandBarAction {
     static func standard(store: BrowserStore, openSettings: @escaping () -> Void) -> [CommandBarAction] {
         var actions = [
             CommandBarAction(title: "New Space", icon: "square.stack", shortcut: "⇧⌘N") {
-                store.addSpace(name: "Space \(store.spaces.count + 1)")
+                store.presentSpaceEditor(.create)
             },
             CommandBarAction(title: "Toggle Sidebar", icon: "sidebar.left", shortcut: "⌘S") {
-                store.isSidebarVisible.toggle()
+                store.toggleSidebar()
             },
             store.layoutMode == .sidebar
                 ? CommandBarAction(title: "Switch to Top Bar Layout", icon: "rectangle.topthird.inset.filled") { store.layoutMode = .topBar }
