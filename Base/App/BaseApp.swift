@@ -23,6 +23,7 @@ struct BaseApp: App {
             BrowserCommands(store: store)
             CookieImportCommands(store: store)
             ExtensionCommands(store: store)
+            CommandBarCommands(store: store)
         }
 
         Settings {
