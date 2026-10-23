@@ -23,6 +23,7 @@ struct BaseApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             BrowserCommands(store: store)
+            DevelopCommands(store: store)
             CookieImportCommands(store: store)
             ExtensionCommands(store: store)
             CommandBarCommands(store: store)

@@ -85,6 +85,7 @@ final class BrowserStore {
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         ContextMenuBridge.install(in: configuration)
+        WebInspector.enableDeveloperExtras(in: configuration)
         if let profile = profile(id: profileID) {
             for hook in configurationHooks { hook(configuration, profile) }
         }

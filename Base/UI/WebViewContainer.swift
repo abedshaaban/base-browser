@@ -13,16 +13,17 @@ struct WebViewContainer: NSViewRepresentable {
 
     func updateNSView(_ container: NSView, context: Context) {
         guard webView.superview !== container else { return }
-        container.subviews.forEach { $0.removeFromSuperview() }
+        for view in container.subviews {
+            // A docked inspector lives in this container too; close it with the tab it belongs to.
+            if let previous = view as? WKWebView { WebInspector.close(for: previous) }
+            view.removeFromSuperview()
+        }
         webView.removeFromSuperview()
-        webView.translatesAutoresizingMaskIntoConstraints = false
+        // Autoresizing (not constraints) so WebKit can resize the web view when it docks the Web Inspector beside it.
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
         container.addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: container.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
         DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }
     }
 }
