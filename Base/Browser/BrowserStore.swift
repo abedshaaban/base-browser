@@ -23,6 +23,9 @@ final class BrowserStore {
     /// Hooks other features (e.g. extensions) use to customize every new web view configuration.
     @ObservationIgnored var configurationHooks: [(WKWebViewConfiguration, Profile) -> Void] = []
 
+    /// Observers notified of tab lifecycle changes (used e.g. by the extension host).
+    @ObservationIgnored var tabEventObservers: [(TabEvent) -> Void] = []
+
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var maintenanceTimer: Timer?
@@ -150,6 +153,7 @@ final class BrowserStore {
         let tab = Tab(profileID: space.profileID, url: url)
         tab.owner = self
         insert(tab, into: space, after: anchor)
+        emit(.opened(tab))
         if select { self.select(tab) }
         scheduleSave()
         return tab
@@ -180,15 +184,18 @@ final class BrowserStore {
         tab.owner = self
         tab.attach(webView)
         insert(tab, into: space, after: anchor)
+        emit(.opened(tab))
         select(tab)
         scheduleSave()
     }
 
     func select(_ tab: Tab) {
         guard let space = space(containing: tab) else { return }
+        let previous = selectedTab
         activeSpaceID = space.id
         space.selectedTabID = tab.id
         tab.lastActiveAt = .now
+        if previous?.id != tab.id { emit(.activated(tab, previous: previous)) }
         scheduleSave()
     }
 
@@ -201,6 +208,7 @@ final class BrowserStore {
         let index = ordered.firstIndex { $0.id == tab.id } ?? 0
         space.pinnedTabs.removeAll { $0.id == tab.id }
         space.tabs.removeAll { $0.id == tab.id }
+        emit(.closed(tab))
         tab.suspend()
 
         if space.selectedTabID == tab.id {
@@ -220,6 +228,7 @@ final class BrowserStore {
         let tab = Tab(profileID: activeSpace.profileID, url: record.url, title: record.title, interactionState: record.interactionState)
         tab.owner = self
         activeSpace.tabs.insert(tab, at: 0)
+        emit(.opened(tab))
         select(tab)
     }
 
@@ -243,8 +252,10 @@ final class BrowserStore {
         // Profiles differ per space; a web view can't change data stores, so reload in the new one.
         let moved = Tab(profileID: space.profileID, url: tab.url, title: tab.title)
         moved.owner = self
+        emit(.closed(tab))
         tab.suspend()
         space.tabs.insert(moved, at: 0)
+        emit(.opened(moved))
         scheduleSave()
     }
 
@@ -271,6 +282,10 @@ final class BrowserStore {
     func didFinishNavigation(in tab: Tab) {
         if let url = tab.url { HistoryStore.shared.record(url: url, title: tab.title, profileID: tab.profileID) }
         scheduleSave()
+    }
+
+    func emit(_ event: TabEvent) {
+        for observer in tabEventObservers { observer(event) }
     }
 
     private func insert(_ tab: Tab, into space: Space, after anchor: Tab?) {
@@ -351,4 +366,10 @@ final class BrowserStore {
             pinnedTabs: record.pinned.map(tab), tabs: record.tabs.map(tab), selectedTabID: record.selectedTabID
         )
     }
+}
+
+enum TabEvent {
+    case opened(Tab)
+    case closed(Tab)
+    case activated(Tab, previous: Tab?)
 }
