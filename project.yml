@@ -1,0 +1,33 @@
+name: Base
+options:
+  bundleIdPrefix: com.abedshaaban
+  deploymentTarget:
+    macOS: "15.4"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MACOSX_DEPLOYMENT_TARGET: "15.4"
+targets:
+  Base:
+    type: application
+    platform: macOS
+    sources:
+      - path: Base
+    settings:
+      base:
+        PRODUCT_NAME: Base
+        PRODUCT_BUNDLE_IDENTIFIER: com.abedshaaban.base
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Base
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        CODE_SIGN_ENTITLEMENTS: Base/Resources/Base.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        COMBINE_HIDPI_IMAGES: YES
