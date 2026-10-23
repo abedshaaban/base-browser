@@ -19,6 +19,8 @@ struct BaseApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unifiedCompact)
+        .defaultSize(width: 1280, height: 820)
+        .windowResizability(.contentMinSize)
         .commands {
             BrowserCommands(store: store)
             CookieImportCommands(store: store)
