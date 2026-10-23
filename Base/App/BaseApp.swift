@@ -26,6 +26,12 @@ struct BaseApp: App {
             CommandBarCommands(store: store)
         }
 
+        Window("Import from Browser", id: CookieImportWindow.id) {
+            CookieImportView()
+                .environment(store)
+        }
+        .windowResizability(.contentMinSize)
+
         Settings {
             SettingsView()
                 .environment(store)

@@ -31,3 +31,21 @@ targets:
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
         COMBINE_HIDPI_IMAGES: YES
+    scheme:
+      testTargets:
+        - BaseTests
+  BaseTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: BaseTests
+    dependencies:
+      - target: Base
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abedshaaban.base.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Base.app/Contents/MacOS/Base
+        BUNDLE_LOADER: $(TEST_HOST)
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
