@@ -314,7 +314,7 @@ final class BrowserStore {
 
     func runMaintenance(now: Date = .now) {
         let defaults = UserDefaults.standard
-        let suspendMinutes = defaults.object(forKey: DefaultsKey.suspendAfterMinutes) as? Int ?? 15
+        let suspendMinutes = defaults.object(forKey: DefaultsKey.suspendAfterMinutes) as? Int ?? 0
         let archiveHours = defaults.object(forKey: DefaultsKey.archiveAfterHours) as? Int ?? 12
         let visibleID = selectedTab?.id
 

@@ -3,7 +3,7 @@ import SwiftUI
 struct GeneralSettingsView: View {
     @Environment(BrowserStore.self) private var store
     @AppStorage(DefaultsKey.searchEngine) private var searchEngine = SearchEngine.google.rawValue
-    @AppStorage(DefaultsKey.suspendAfterMinutes) private var suspendAfterMinutes = 15
+    @AppStorage(DefaultsKey.suspendAfterMinutes) private var suspendAfterMinutes = 0
     @AppStorage(DefaultsKey.archiveAfterHours) private var archiveAfterHours = 12
 
     var body: some View {
