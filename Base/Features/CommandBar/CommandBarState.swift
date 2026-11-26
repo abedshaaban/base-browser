@@ -10,11 +10,14 @@ struct CommandBarState {
     /// Changes on every presentation so the panel starts fresh.
     var presentationID = UUID()
     var isHistoryPresented = false
+    var isBookmarksPresented = false
     var toast: Toast?
 
+    /// A brief confirmation shown over the page ("Link Copied", "Zoom 125%").
     struct Toast: Equatable {
         let id = UUID()
         let message: String
+        var symbol = "checkmark.circle.fill"
     }
 }
 
@@ -33,6 +36,10 @@ extension BrowserStore {
         guard commandBar.isPresented else { return }
         commandBar.isPresented = false
         Task { [weak self] in
+            if let page = self?.selectedTab?.page {
+                page.focus()
+                return
+            }
             guard let webView = self?.selectedTab?.webView, let window = webView.window else { return }
             window.makeFirstResponder(webView)
         }
@@ -47,14 +54,16 @@ extension BrowserStore {
         guard let url = selectedTab?.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        showToast("Copied URL")
+        showToast("Link Copied", symbol: "link")
     }
 
-    func showToast(_ message: String) {
-        let toast = CommandBarState.Toast(message: message)
-        withAnimation(.easeOut(duration: 0.15)) { commandBar.toast = toast }
+    /// Shows `message` at the bottom of the page for a moment. A newer toast replaces the one on screen.
+    func showToast(_ message: String, symbol: String = "checkmark.circle.fill") {
+        let toast = CommandBarState.Toast(message: message, symbol: symbol)
+        withAnimation(.spring(duration: 0.3, bounce: 0.2)) { commandBar.toast = toast }
+        AccessibilityNotification.Announcement(message).post()
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(1.8))
             guard let self, commandBar.toast == toast else { return }
             withAnimation(.easeIn(duration: 0.2)) { commandBar.toast = nil }
         }
@@ -68,6 +77,9 @@ extension BrowserStore {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         HistoryStore.shared.clearAll()
+        // These are also a record of sites visited.
+        FaviconLoader.shared.removeAll()
+        ZoomStore.shared.removeAll()
         showToast("History Cleared")
     }
 

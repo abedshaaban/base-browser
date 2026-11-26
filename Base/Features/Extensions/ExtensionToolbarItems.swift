@@ -10,7 +10,8 @@ struct ExtensionToolbarItems: View {
 
     var body: some View {
         let tab = store.selectedTab
-        let items = ExtensionHost.shared.actionItems(for: tab)
+        // Extensions aren't loaded in private windows.
+        let items = store.isPrivate ? [] : ExtensionHost.shared.actionItems(for: tab)
         if !items.isEmpty {
             let overflow = items.count > Self.maxVisible
             let visible = overflow ? Array(items.prefix(Self.maxVisible - 1)) : items

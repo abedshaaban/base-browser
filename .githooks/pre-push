@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs lint, the test suite and the warning check before anything leaves this machine.
+# Skip once with `git push --no-verify`.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+make check || { echo "pre-push: checks failed; nothing was pushed."; exit 1; }

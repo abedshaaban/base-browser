@@ -3,21 +3,70 @@ import Foundation
 /// Persistent, Codable snapshots of the browser state. Runtime objects (`Tab`, `Space`)
 /// are built from these on launch and serialized back into them on save.
 
-struct Profile: Identifiable, Codable, Hashable {
+nonisolated struct Profile: Identifiable, Codable, Hashable, Sendable {
     var id: UUID
     var name: String
 }
 
-struct TabRecord: Codable, Hashable {
+nonisolated struct TabRecord: Codable, Hashable, Sendable {
     var id: UUID
     var url: URL?
     var title: String
     var lastActiveAt: Date
     /// `WKWebView.interactionState` (back/forward list + scroll), archived as Data.
     var interactionState: Data?
+    /// The back/forward list of a Chromium tab. Absent in files saved before Chromium, and for
+    /// tabs that have been nowhere but their address.
+    var history: TabHistory?
 }
 
-struct SpaceRecord: Codable, Hashable {
+/// One step of a tab's back/forward list.
+nonisolated struct TabHistoryEntry: Codable, Hashable, Sendable {
+    var url: URL
+    var title: String
+
+    /// Longer addresses (`data:` pages, mostly) are left out rather than bloating the session file.
+    static let maximumAddressLength = 2048
+
+    init(url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    /// Nil for steps that can't be loaded again later: no address yet, a `blob:` that dies with its
+    /// page, or one of Chromium's own pages, which Base loads in no tab.
+    init?(address: String, title: String) {
+        guard !address.isEmpty, address.count <= Self.maximumAddressLength, ChromiumSafety.navigation(to: address) == .load,
+              let url = URL(string: address), let scheme = url.scheme?.lowercased(), !["blob", "javascript"].contains(scheme) else { return nil }
+        self.init(url: url, title: title)
+    }
+}
+
+/// A tab's back/forward list as plain addresses and titles. Chromium can't be handed a list to put
+/// into a page, so Base keeps it and steps through it itself (see `Tab`'s "Saved history").
+nonisolated struct TabHistory: Codable, Hashable, Sendable {
+    /// Oldest first.
+    var entries: [TabHistoryEntry]
+    /// The entry the tab is showing.
+    var currentIndex: Int
+
+    /// Steps kept on each side of the one showing.
+    static let sideLimit = 50
+
+    /// Nil when there is nowhere to step to; the tab's record has the address already.
+    init?(back: [TabHistoryEntry], current: TabHistoryEntry, forward: [TabHistoryEntry]) {
+        guard !back.isEmpty || !forward.isEmpty else { return nil }
+        let back = back.suffix(Self.sideLimit)
+        entries = back + [current] + forward.prefix(Self.sideLimit)
+        currentIndex = back.count
+    }
+
+    /// The steps before and after the one showing; none for a list that doesn't add up (a damaged file).
+    var back: [TabHistoryEntry] { entries.indices.contains(currentIndex) ? Array(entries[..<currentIndex]) : [] }
+    var forward: [TabHistoryEntry] { entries.indices.contains(currentIndex) ? Array(entries[(currentIndex + 1)...]) : [] }
+}
+
+nonisolated struct SpaceRecord: Codable, Hashable, Sendable {
     var id: UUID
     var name: String
     var icon: String
@@ -28,8 +77,11 @@ struct SpaceRecord: Codable, Hashable {
     var selectedTabID: UUID?
 }
 
-struct AppStateRecord: Codable {
-    var version: Int = 1
+nonisolated struct AppStateRecord: Codable, Sendable {
+    /// The newest format this build understands. A file from a later one is left untouched.
+    static let currentVersion = 1
+
+    var version: Int = AppStateRecord.currentVersion
     var profiles: [Profile]
     var spaces: [SpaceRecord]
     var activeSpaceID: UUID?
@@ -64,14 +116,14 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     }
 
     func searchURL(for query: String) -> URL? {
-        var components: URLComponents
-        switch self {
-        case .google: components = URLComponents(string: "https://www.google.com/search")!
-        case .duckDuckGo: components = URLComponents(string: "https://duckduckgo.com/")!
-        case .kagi: components = URLComponents(string: "https://kagi.com/search")!
-        case .bing: components = URLComponents(string: "https://www.bing.com/search")!
-        case .brave: components = URLComponents(string: "https://search.brave.com/search")!
+        let endpoint = switch self {
+        case .google: "https://www.google.com/search"
+        case .duckDuckGo: "https://duckduckgo.com/"
+        case .kagi: "https://kagi.com/search"
+        case .bing: "https://www.bing.com/search"
+        case .brave: "https://search.brave.com/search"
         }
+        guard var components = URLComponents(string: endpoint) else { return nil }
         components.queryItems = [URLQueryItem(name: "q", value: query)]
         return components.url
     }
@@ -86,4 +138,14 @@ enum DefaultsKey {
     /// Hours before unpinned tabs are auto-archived (closed). 0 = never.
     static let archiveAfterHours = "archiveAfterHours"
     static let sidebarWidth = "sidebarWidth"
+    /// DevTools-style look for the Web Inspector. Defaults to on.
+    static let inspectorChromeStyle = "inspectorChromeStyle"
+    /// Set once the inspector has been docked to the right for the first time; after that it stays where you put it.
+    static let inspectorDidDockRight = "inspectorDidDockRight"
+    /// The user's keyboard shortcut changes, as JSON (see `ShortcutMap`). Empty = all defaults.
+    static let keyboardShortcuts = "keyboardShortcuts"
+    /// The Settings pane that was open last.
+    static let settingsTab = "settingsTab"
+    /// Set once the setup assistant has been shown, so it only opens by itself on first launch.
+    static let setupCompleted = "setupCompleted"
 }

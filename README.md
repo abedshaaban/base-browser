@@ -2,19 +2,140 @@
 
 A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-bar layout, no AI bloat.
 
-- Swift + SwiftUI/AppKit on WebKit (`WKWebView`), macOS 15.4+
-- Spaces with isolated profiles (`WKWebsiteDataStore(forIdentifier:)`)
-- Idle tabs are suspended (web view discarded, history kept) to save memory
-- Web extensions via `WKWebExtensionController`
-- Cookie import from other browsers
+- Swift + SwiftUI/AppKit, macOS 15.4+ on Apple silicon
+- Pages are drawn by Chromium (through CEF, the Chromium Embedded Framework), built into the app. WebKit, the
+  engine that comes with macOS, is still there as a choice — see [Page engine](#page-engine)
+- Spaces with isolated profiles: each profile has its own cookies, logins and site data
+- Private window (⇧⌘P): no history, nothing saved, cookies dropped when it closes
+- Idle tabs can be suspended (page discarded, history kept) to save memory
+- Web extensions via `WKWebExtensionController` (WebKit engine only)
+- Bookmarks: ⇧⌘D to keep a page, ⌥⌘B for the list, the Bookmarks menu, and matches in the command bar
+- Setup assistant on first launch (Base → Set Up Base… to run it again)
+- Import bookmarks, history and cookies from Chrome, Arc, Dia, Brave, Edge, Firefox, Safari and others
+  (File → Import from Browser…, or Settings → Import). Arc's pinned tabs become one bookmark folder per space.
+- Can be the default browser: opens links from other apps, `mailto:`/app links are handed to their apps
+- Find on page (⌘F), downloads list (⌥⌘L), print / save as PDF (⌘P), per-site zoom, open file (⌘O)
+- Error pages for failed loads and crashed pages, HTTP sign-in and JavaScript prompts, link preview on hover
+- Right-click menus: open links in a new tab, background tab, another space or a private window; download links, images and video; save page (⌥⌘S), print, view source; close other tabs
+- Keyboard shortcuts you can change: Settings → Shortcuts (or Base → Keyboard Shortcuts…)
+- Web Inspector with a DevTools-style look, docked to the right: ⌥⌘I, Inspect Element ⌥⌘C, Console ⌥⌘J (Develop menu; the look can be switched off there)
+
+## Safety
+
+- The address field only follows navigations you started; a page that redirects somewhere that never loads can't
+  borrow that site's name. The lock appears once a page has actually arrived over https.
+- Pop-ups need a click. Page dialogs are sheets on their own window, name the site they come from, and can be
+  switched off from the second one on. Pages can't launch other apps in a loop.
+- Downloads are quarantined (Gatekeeper checks them before they run), quitting asks before cancelling active ones.
+- A private window leaves no history, session, site icons, log lines or download list behind.
+- Your data lives in a folder only you can read. A session, bookmark or extension file that can't be read is kept
+  aside (`*.unreadable-…`) instead of being overwritten, and `state.backup.json` holds the session from the last run.
+- Tabs closed by hand or by auto-archive stay under History → Recently Closed (the last 300).
+
+## Page engine
+
+Base has two engines and uses one of them for a whole run:
+
+- **Chromium** (the default) runs sites the way Chrome does. It is part of the app, so it is only as new as your
+  build of Base: see [Keeping Chromium up to date](#keeping-chromium-up-to-date).
+- **WebKit (Safari engine)** is part of macOS and is updated by macOS. Extensions work with it; some sites made
+  for Chrome don't behave as well.
+
+Choose in Settings → General → Page engine. The change applies after restarting Base (there is a Restart Now button
+next to it), and the same place shows which engine and version is running. For a single run, `BASE_ENGINE=webkit`
+or `BASE_ENGINE=chromium` in the environment wins over the setting. If Chromium can't start, Base opens with WebKit
+for that run and says so in Settings. The unit tests always run on WebKit and never start Chromium.
+
+Tabs, spaces, history, bookmarks and settings are Base's own and are the same on both engines. Cookies, logins and
+other site data are kept by the engine (Chromium's are in `~/Library/Application Support/Base/Chromium`), so
+after switching you are signed out of sites until you sign in again or switch back.
+
+<!-- KNOWN-LIMITATIONS: this list is finalised once the Chromium work is complete. -->
+### Known limitations of the Chromium engine
+
+- Extensions are not available; Settings → Extensions and the Extensions menu say so. They need the WebKit engine.
+- Back/forward history of a tab is not yet restored after restarting Base (being worked on).
+- Chromium would normally encrypt its cookie file with a key in the keychain. Because Base is not signed with a
+  Developer ID, it uses a fixed key instead, so those cookies are protected by file permissions only.
+- Apple silicon only: the Chromium that is fetched is the arm64 build.
+<!-- /KNOWN-LIMITATIONS -->
 
 ## Build
 
+You need Xcode with Swift 6.2 or newer (Xcode 26+), [Homebrew](https://brew.sh), and an Apple silicon Mac.
+
 ```sh
-brew install xcodegen
-xcodegen generate
-xcodebuild -project Base.xcodeproj -scheme Base -derivedDataPath build build
-open build/Build/Products/Debug/Base.app
+make setup   # installs xcodegen, swiftlint and cmake, fetches Chromium, generates Base.xcodeproj, enables the git hooks
+make run     # build and launch
+make release # optimised build with the hardened runtime: build/Build/Products/Release/Base.app
 ```
 
-The `.xcodeproj` is generated from `project.yml` and not checked in.
+The `.xcodeproj` is generated from `project.yml` and not checked in. Run `make generate` after adding or removing files.
+
+The first build (or `make setup`) fetches Chromium: a 140 MB download from the CEF builds site, checked against a
+hash pinned in `scripts/fetch-cef.sh`, unpacked into `Vendor/cef` (about 400 MB, not in git) and followed by
+about a minute of compiling its wrapper library. Later builds skip all of that. `make clean` leaves `Vendor/`
+alone; `make clean-all` removes it too.
+
+Chromium makes the app big: `Base.app` is about 350 MB, of which 338 MB is the Chromium framework. The rest is
+Base itself (7 MB) and four small helper apps (1 MB each) that Chromium starts for pages, graphics and networking.
+
+Builds are signed ad hoc (no Apple developer account). The Release build uses the hardened runtime, so other
+programs can't inject code into Base or attach a debugger to it. Because an ad hoc signature has no team for macOS
+to match, Base and its helpers carry one exception, `disable-library-validation`, without which they could not load
+the Chromium framework; the page and graphics helpers may also create machine code as they run (`allow-jit`), which
+JavaScript needs. Each file in `ChromiumHelper/` and `Base/Resources/Base.entitlements` says why its entries are there.
+
+### Keeping Chromium up to date
+
+With WebKit, macOS updates the engine for you. With Chromium nobody does: security fixes come out about once a
+week, and they reach Base only when you move it to a newer build. Do this regularly.
+
+```sh
+make cef-latest    # prints the newest stable build as VERSION= and SHA1= lines
+# paste the two lines over the ones in scripts/fetch-cef.sh, then:
+make cef           # downloads and checks it, rebuilds the wrapper
+make clean build   # rebuild Base against it
+make check         # lint + tests
+make release       # then browse for a minute before relying on it
+```
+
+A newer build of the same Chromium version line rarely needs code changes. A new major version sometimes renames
+or changes a CEF call; the compiler then points at `Base/Chromium/Bridge/BaseChromium.mm`, the only file that
+talks to CEF, and the new headers in `Vendor/cef/include` document every call. Settings → General shows the
+Chromium version that is running.
+
+### Trying a build without touching your real tabs
+
+```sh
+BASE_SUPPORT_DIR=/tmp/base-scratch build/Build/Products/Debug/Base.app/Contents/MacOS/Base
+```
+
+This runs against a scratch profile in that folder: its own session and history, with Chromium's cookies and site
+data in a `Chromium` folder inside it (on the WebKit engine, cookies are kept in memory only). Add
+`BASE_ENGINE=webkit` or `BASE_ENGINE=chromium` in front to pick the engine for that run.
+
+## Staying green
+
+```sh
+make check   # lint + tests + no compiler warnings — run before committing (about a minute)
+make lint    # SwiftLint only (rules in .swiftlint.yml)
+make test    # unit tests only
+```
+
+`make setup` points git at `.githooks/`: **pre-commit** lints the staged Swift files and **pre-push** runs `make check`.
+
+Compiler warnings fail the build (deprecations excepted), and a failing test stops the run within seconds
+(`scripts/run-tests.sh`) instead of waiting on Xcode.
+
+Tests live in `BaseTests/` and cover the tab/space/profile engine, session persistence, private browsing,
+address-bar input, history search, the command bar, error pages, external-link handling, zoom, download naming,
+context menus, keyboard shortcuts, bookmarks, the importers (bookmarks, history and cookies), and the safety rules
+above (`NavigationSafetyTests`, `DataSafetyTests`). Two rules keep them safe and fast:
+
+- Tests never create a web view or touch the network. Build stores with `TestSupport.makeStore()`.
+- All on-disk paths go through `AppPaths`, which redirects to a temporary directory under tests, so a test run
+  never reads or writes your real tabs, history or extensions.
+
+`PersistenceTests.stateFileFromVersion010StillLoads` pins the saved-session format. If a change makes it fail,
+add a migration rather than editing the fixture — otherwise existing users lose their tabs on update.

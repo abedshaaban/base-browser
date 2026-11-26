@@ -48,8 +48,9 @@ nonisolated enum ChromiumCookieReader {
             if raw.isEmpty {
                 raw = Data(row.text("value").utf8)
             } else if ChromiumCookieCrypto.isEncrypted(raw) {
-                if key == nil { key = ChromiumCookieCrypto.deriveKey(password: try password()) }
-                guard let plain = ChromiumCookieCrypto.decrypt(raw, key: key!, host: host, schemaVersion: schemaVersion) else {
+                let derived = try key ?? ChromiumCookieCrypto.deriveKey(password: password())
+                key = derived
+                guard let plain = ChromiumCookieCrypto.decrypt(raw, key: derived, host: host, schemaVersion: schemaVersion) else {
                     result.unreadable += 1
                     return
                 }
@@ -138,6 +139,9 @@ nonisolated enum SafariBinaryCookies {
         var reader = ByteReader(bytes: bytes)
         guard try reader.bytes(4) == Array("cook".utf8) else { throw CookieImportError.invalidFormat("missing 'cook' signature") }
         let pageCount = Int(try reader.uint32(bigEndian: true))
+        // Each page needs a size entry; a count the file has no room for is garbage, not a reason
+        // to reserve gigabytes.
+        guard pageCount <= (bytes.count - reader.offset) / 4 else { throw CookieImportError.invalidFormat("impossible page count") }
         let pageSizes = try (0..<pageCount).map { _ in Int(try reader.uint32(bigEndian: true)) }
 
         var result = CookieReadResult()
@@ -154,6 +158,7 @@ nonisolated enum SafariBinaryCookies {
         var reader = ByteReader(bytes: page)
         guard try reader.bytes(4) == [0, 0, 1, 0] else { throw CookieImportError.invalidFormat("bad page signature") }
         let count = Int(try reader.uint32())
+        guard count <= (page.count - reader.offset) / 4 else { throw CookieImportError.invalidFormat("impossible cookie count") }
         let offsets = try (0..<count).map { _ in Int(try reader.uint32()) }
         for offset in offsets {
             do {
@@ -167,7 +172,8 @@ nonisolated enum SafariBinaryCookies {
     private static func parseRecord(_ page: [UInt8], at start: Int) throws -> ImportedCookie {
         var reader = ByteReader(bytes: page, offset: start)
         let size = Int(try reader.uint32())
-        guard start + size <= page.count else { throw CookieImportError.invalidFormat("truncated record") }
+        // A cookie is a few kilobytes at most; anything far bigger is not one.
+        guard size <= maxRecordSize, start + size <= page.count else { throw CookieImportError.invalidFormat("truncated record") }
         let record = Array(page[start..<start + size])
         reader = ByteReader(bytes: record, offset: 4)
         _ = try reader.uint32()
@@ -190,6 +196,8 @@ nonisolated enum SafariBinaryCookies {
             isHTTPOnly: flags & 0x4 != 0
         )
     }
+
+    static let maxRecordSize = 64 * 1024
 
     private static func cString(_ bytes: [UInt8], at offset: Int) throws -> String {
         guard offset < bytes.count, let end = bytes[offset...].firstIndex(of: 0),

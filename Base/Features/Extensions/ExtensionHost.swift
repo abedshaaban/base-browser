@@ -39,7 +39,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     @ObservationIgnored private var pendingAnchorKey: String?
     @ObservationIgnored private var optionsWindows: [UUID: NSWindow] = [:]
 
-    private override init() {
+    override private init() {
         controller = WKWebExtensionController(configuration: .default())
         super.init()
         controller.delegate = self
@@ -78,13 +78,19 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
 
     func adapter(for tab: Tab) -> ExtensionTabAdapter {
         if let adapter = tabAdapters[tab.id], adapter.tab === tab { return adapter }
+        // `install(into:)` runs at launch, before any tab can reach the extension host.
+        // swiftlint:disable:next force_unwrapping
         let adapter = ExtensionTabAdapter(tab: tab, store: store!, host: self)
         tabAdapters[tab.id] = adapter
         return adapter
     }
 
     private func handle(_ event: TabEvent) {
-        guard !contexts.isEmpty else { return }
+        guard !contexts.isEmpty else {
+            // Nothing to tell, but don't hold on to tabs that are gone.
+            if case .closed(let tab) = event { tabAdapters[tab.id] = nil }
+            return
+        }
         switch event {
         case .opened(let tab):
             controller.didOpenTab(adapter(for: tab))
@@ -127,6 +133,8 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
             let context = WKWebExtensionContext(for: webExtension)
             // Stable identity so storage and origins survive relaunches.
             context.uniqueIdentifier = record.id.uuidString
+            // A UUID's hex digits always form a valid host.
+            // swiftlint:disable:next force_unwrapping
             context.baseURL = URL(string: "webkit-extension://\(record.id.uuidString.lowercased().replacing("-", with: ""))/")!
             context.isInspectable = true
             context.inspectionName = record.name
@@ -252,6 +260,14 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         optionsWindows[id] = window
+        // Let the window and its web view go once it is closed.
+        NotificationCenter.default.addObserver(self, selector: #selector(optionsWindowWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
+    }
+
+    @objc private func optionsWindowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+        optionsWindows = optionsWindows.filter { $0.value !== window }
     }
 
     // MARK: Toolbar
@@ -259,6 +275,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     /// Enabled extensions that declare a toolbar action, with per-tab state.
     func actionItems(for tab: Tab?) -> [ActionItem] {
         _ = actionRevision
+        guard !contexts.isEmpty else { return [] }
         let tabAdapter = tab.map(adapter(for:))
         return records.compactMap { record in
             guard record.enabled, let context = contexts[record.id] else { return nil }
@@ -328,7 +345,10 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
         window.map { [$0] } ?? []
     }
 
-    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+    func webExtensionController(
+        _ controller: WKWebExtensionController,
+        focusedWindowFor extensionContext: WKWebExtensionContext
+    ) -> (any WKWebExtensionWindow)? {
         window
     }
 
@@ -351,6 +371,8 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
             guard let adopted = store.selectedTab else { return completionHandler(nil, nil) }
             tab = adopted
         } else {
+            // An extension can open web pages, not files on this Mac or other apps' links.
+            if let url = configuration.url, !Self.mayOpen(url) { return completionHandler(nil, Self.refusal(url)) }
             tab = store.openTab(url: configuration.url, select: configuration.shouldBeActive, after: parent)
         }
         if configuration.shouldBePinned { store.togglePin(tab) }
@@ -365,7 +387,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     ) {
         // Single-window browser: open the requested tabs in the current space instead.
         guard let store else { return completionHandler(nil, nil) }
-        for url in configuration.tabURLs.reversed() { store.openTab(url: url) }
+        for url in configuration.tabURLs.reversed() where Self.mayOpen(url) { store.openTab(url: url) }
         for case let adapter as ExtensionTabAdapter in configuration.tabs {
             if let tab = adapter.tab { store.select(tab) }
         }
@@ -444,14 +466,25 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
 
     // MARK: Registry
 
+    /// Addresses an extension may send a tab to through `tabs.create` / `tabs.update`.
+    static func mayOpen(_ url: URL) -> Bool {
+        ["http", "https", "about"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    static func refusal(_ url: URL) -> any Error {
+        NSError(domain: "Base.Extensions", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "Extensions can't open \(url.scheme ?? "this kind of") addresses.",
+        ])
+    }
+
     private static func readRegistry() -> [InstalledExtension] {
-        guard let data = try? Data(contentsOf: ExtensionInstaller.registryURL) else { return [] }
-        return (try? JSONDecoder().decode([InstalledExtension].self, from: data)) ?? []
+        // An unreadable list is kept aside, not overwritten: the installed folders still depend on it.
+        DataFile.load([InstalledExtension].self, from: ExtensionInstaller.registryURL) ?? []
     }
 
     private func saveRegistry() {
         do {
-            try JSONEncoder().encode(records).write(to: ExtensionInstaller.registryURL, options: .atomic)
+            DataFile.write(try JSONEncoder().encode(records), to: ExtensionInstaller.registryURL)
         } catch {
             NSLog("Base: failed to save extension registry: \(error)")
         }
@@ -460,6 +493,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     // MARK: Debug
 
     #if DEBUG
+    // swiftlint:disable line_length
     /// `BASE_DEBUG_LOAD_EXTENSION=/path/to/unpacked` loads an extension in place (no copy, no registry),
     /// then checks content-script injection on example.com in an offscreen web view and logs the results.
     /// `BASE_DEBUG_STAGE_WEBSTORE=<id or URL>` downloads + unpacks that CRX into a temp folder and tests it the same way.
@@ -498,5 +532,6 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
             NSLog("Base[debug]: extension load failed: \(error)")
         }
     }
+    // swiftlint:enable line_length
     #endif
 }

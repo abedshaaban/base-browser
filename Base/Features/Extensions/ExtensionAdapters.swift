@@ -94,6 +94,10 @@ final class ExtensionTabAdapter: NSObject, WKWebExtensionTab {
     }
 
     func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping (Error?) -> Void) {
+        // The extension's own pages are fine; otherwise the web only (no `file:`).
+        guard ExtensionHost.mayOpen(url) || url.scheme == context.baseURL.scheme && url.host() == context.baseURL.host() else {
+            return completionHandler(ExtensionHost.refusal(url))
+        }
         if let tab, let store {
             _ = store.webView(for: tab)
             tab.load(url)

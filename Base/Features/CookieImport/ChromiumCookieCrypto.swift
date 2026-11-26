@@ -63,6 +63,8 @@ nonisolated enum ChromiumCookieCrypto {
     static func encrypt(_ plaintext: Data, key: Data, host: String, schemaVersion: Int) -> Data {
         var input = plaintext
         if schemaVersion >= hostHashSchemaVersion { input = Data(SHA256.hash(data: Data(host.utf8))) + input }
+        // Test-fixture helper: encryption with a valid 16-byte key cannot fail.
+        // swiftlint:disable:next force_unwrapping
         return versionPrefix + crypt(CCOperation(kCCEncrypt), input, key: key)!
     }
 
@@ -90,6 +92,8 @@ nonisolated enum ChromiumCookieCrypto {
 /// Reads "<Browser> Safe Storage" from the login keychain. macOS shows an "allow access" prompt.
 nonisolated enum KeychainPassword {
     static func read(service: String) throws -> Data {
+        // Asking would fail silently; say what the real problem is instead.
+        guard CodeIntegrity.isIntact else { throw CookieImportError.appChangedWhileRunning }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -104,8 +108,11 @@ nonisolated enum KeychainPassword {
             return data
         case errSecItemNotFound:
             throw CookieImportError.keychainItemNotFound(service: service)
-        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+        case errSecUserCanceled:
+            // The user saw the question and said no.
             throw CookieImportError.keychainDenied(service: service)
+        case errSecAuthFailed, errSecInteractionNotAllowed:
+            throw CookieImportError.keychainRefused(service: service)
         default:
             throw CookieImportError.keychainFailure(service: service, status: status)
         }

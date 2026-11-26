@@ -162,8 +162,10 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
                 context.duration = 0.2
                 buttons.forEach { $0.animator().alphaValue = visible ? 1 : 0 }
             } completionHandler: { [weak self] in
-                guard let self, !self.isTrafficLightsVisible else { return }
-                buttons.forEach { $0.isHidden = true }
+                MainActor.assumeIsolated {
+                    guard let self, !self.isTrafficLightsVisible else { return }
+                    buttons.forEach { $0.isHidden = true }
+                }
             }
         }
     }

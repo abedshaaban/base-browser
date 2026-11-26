@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The ⌘T / ⌘L floating command bar, plus the history sheet and transient toasts.
+/// The ⌘T / ⌘L floating command bar, plus the history sheet.
 struct CommandBarOverlay: View {
     @Environment(BrowserStore.self) private var store
 
@@ -13,21 +13,11 @@ struct CommandBarOverlay: View {
                     .transition(.opacity.animation(.easeOut(duration: 0.08)))
             }
         }
-        .overlay(alignment: .top) {
-            if let toast = store.commandBar.toast {
-                Label(toast.message, systemImage: "checkmark.circle.fill")
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
-                    .padding(.top, 20)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-        }
         .sheet(isPresented: $store.commandBar.isHistoryPresented) {
             HistoryView().environment(store)
+        }
+        .sheet(isPresented: $store.commandBar.isBookmarksPresented) {
+            BookmarksView().environment(store)
         }
     }
 }
@@ -118,6 +108,8 @@ private struct CommandBarRow: View {
             favicon(for: url, fallback: "globe")
         case .history(let entry):
             favicon(for: entry.url, fallback: "clock")
+        case .bookmark(let bookmark):
+            if let url = bookmark.url { favicon(for: url, fallback: "star") }
         case .search:
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
         case .command(let action):
@@ -139,6 +131,7 @@ private struct CommandBarRow: View {
         case .search(let engine, let text): "Search \(engine.title) for “\(text)”"
         case .tab(let tab, _): tab.displayTitle
         case .history(let entry): entry.displayTitle
+        case .bookmark(let bookmark): bookmark.displayTitle
         case .command(let action): action.title
         }
     }
@@ -147,6 +140,7 @@ private struct CommandBarRow: View {
         switch item {
         case .tab(let tab, _): tab.url.map(Self.shortURL)
         case .history(let entry): entry.title.isEmpty ? nil : Self.shortURL(entry.url)
+        case .bookmark(let bookmark): bookmark.title.isEmpty ? nil : bookmark.url.map(Self.shortURL)
         default: nil
         }
     }
@@ -157,6 +151,7 @@ private struct CommandBarRow: View {
         case .command(let action): action.shortcut
         case .open, .search: isSelected ? "⏎" : nil
         case .history: nil
+        case .bookmark: "Bookmark"
         }
     }
 

@@ -33,7 +33,7 @@ nonisolated struct BrowserDescriptor: Sendable, Hashable, Identifiable {
     }
 }
 
-/// One importable cookie jar: a browser profile.
+/// One importable browser profile: its cookie jar, plus where its bookmarks and history live.
 nonisolated struct CookieSource: Sendable, Hashable, Identifiable {
     enum Format: Sendable, Hashable {
         case chromium(keychainService: String)
@@ -41,13 +41,31 @@ nonisolated struct CookieSource: Sendable, Hashable, Identifiable {
         case safari
     }
 
+    let browserID: String
     let browserName: String
     let profileName: String
     let cookieFile: URL
     let format: Format
+    /// The folder holding the profile's other files (bookmarks, history).
+    let profileDirectory: URL
 
     var id: String { cookieFile.path }
     var displayName: String { "\(browserName) — \(profileName)" }
+
+    init(browserID: String = "", browserName: String, profileName: String, cookieFile: URL, format: Format, profileDirectory: URL? = nil) {
+        self.browserID = browserID
+        self.browserName = browserName
+        self.profileName = profileName
+        self.cookieFile = cookieFile
+        self.format = format
+        self.profileDirectory = profileDirectory ?? Self.profileDirectory(forCookieFile: cookieFile)
+    }
+
+    /// Chromium keeps cookies in `<Profile>/Network/Cookies` (or `<Profile>/Cookies`); Firefox next to the profile's other files.
+    static func profileDirectory(forCookieFile file: URL) -> URL {
+        let parent = file.deletingLastPathComponent()
+        return parent.lastPathComponent == "Network" ? parent.deletingLastPathComponent() : parent
+    }
 }
 
 nonisolated struct DiscoveredBrowser: Sendable, Identifiable {
@@ -64,6 +82,9 @@ nonisolated struct BrowserDiscovery {
         URL.homeDirectory.appending(path: "Library/Cookies/Cookies.binarycookies"),
     ]
 
+    /// Safari's bookmarks and history (both need Full Disk Access).
+    var safariDataDirectory = URL.homeDirectory.appending(path: "Library/Safari", directoryHint: .isDirectory)
+
     private var fm: FileManager { .default }
 
     func discover() -> [DiscoveredBrowser] {
@@ -77,12 +98,24 @@ nonisolated struct BrowserDiscovery {
         switch descriptor.engine {
         case .chromium(let dir, let service):
             chromiumProfiles(root: applicationSupport.appending(path: dir, directoryHint: .isDirectory))
-                .map { CookieSource(browserName: descriptor.name, profileName: $0.name, cookieFile: $0.file, format: .chromium(keychainService: service)) }
+                .map {
+                    CookieSource(
+                        browserID: descriptor.id, browserName: descriptor.name, profileName: $0.name,
+                        cookieFile: $0.file, format: .chromium(keychainService: service)
+                    )
+                }
         case .firefox(let dir):
             firefoxProfiles(root: applicationSupport.appending(path: dir, directoryHint: .isDirectory))
-                .map { CookieSource(browserName: descriptor.name, profileName: $0.name, cookieFile: $0.file, format: .firefox) }
+                .map { CookieSource(browserID: descriptor.id, browserName: descriptor.name, profileName: $0.name, cookieFile: $0.file, format: .firefox) }
         case .safari:
-            safariProfile().map { [CookieSource(browserName: descriptor.name, profileName: "Default", cookieFile: $0, format: .safari)] } ?? []
+            safariProfile().map {
+                [
+                    CookieSource(
+                        browserID: descriptor.id, browserName: descriptor.name, profileName: "Default",
+                        cookieFile: $0, format: .safari, profileDirectory: safariDataDirectory
+                    ),
+                ]
+            } ?? []
         }
     }
 
@@ -108,9 +141,10 @@ nonisolated struct BrowserDiscovery {
             }
         }
 
+        // Browsers keep internal profiles next to the user's: Arc names one "__ARC_SYSTEM_PROFILE".
         let dirs = Set(names.keys).union(
             ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0 == "Default" || $0.hasPrefix("Profile ") }
-        )
+        ).filter { !Self.isInternalProfile(directory: $0, name: names[$0]) }
         var result = dirs.sorted { lhs, rhs in
             lhs == "Default" || (rhs != "Default" && lhs.localizedStandardCompare(rhs) == .orderedAscending)
         }.compactMap { dir -> (String, URL)? in
@@ -125,14 +159,18 @@ nonisolated struct BrowserDiscovery {
         return result
     }
 
+    static func isInternalProfile(directory: String, name: String?) -> Bool {
+        directory == "System Profile" || directory == "Guest Profile" || (name ?? directory).hasPrefix("__")
+    }
+
     // MARK: Firefox
 
     func firefoxProfiles(root: URL) -> [(name: String, file: URL)] {
         var result: [(String, URL)] = []
         var seen = Set<String>()
         if let ini = try? String(contentsOf: root.appending(path: "profiles.ini"), encoding: .utf8) {
-            for section in Self.parseINI(ini) where section["Path"] != nil {
-                let path = section["Path"]!
+            for section in Self.parseINI(ini) {
+                guard let path = section["Path"] else { continue }
                 let dir = section["IsRelative"] == "0" ? URL(fileURLWithPath: path) : root.appending(path: path)
                 let file = dir.appending(path: "cookies.sqlite")
                 guard fm.fileExists(atPath: file.path), seen.insert(file.standardizedFileURL.path).inserted else { continue }

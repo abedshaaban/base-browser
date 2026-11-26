@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lints the Swift files being committed. Skip once with `git commit --no-verify`.
+command -v swiftlint >/dev/null || { echo "pre-commit: swiftlint not installed (run 'make setup'); skipping lint."; exit 0; }
+
+files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.swift')
+[ -z "$files" ] && exit 0
+
+# shellcheck disable=SC2086
+echo "$files" | tr '\n' '\0' | xargs -0 swiftlint lint --strict --quiet || {
+    echo "pre-commit: lint failed. Fix the issues above ('make lint-fix' handles the automatic ones)."
+    exit 1
+}

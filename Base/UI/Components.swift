@@ -9,14 +9,16 @@ struct AddressPill: View {
     var body: some View {
         let tab = store.selectedTab
         HStack(spacing: 6) {
-            Image(systemName: icon(for: tab?.url))
+            Image(systemName: tab?.security.symbol ?? (tab?.url == nil ? "magnifyingglass" : "globe"))
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(tab?.security == .notSecure ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                 .frame(width: 14)
+                .help(tab?.security.help ?? "")
             Text(tab?.url.map(displayString) ?? "Search or enter URL")
                 .foregroundStyle(tab?.url == nil ? .tertiary : .secondary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                // The end of a host name is the part that says whose site it is.
+                .truncationMode(.head)
             Spacer(minLength: 4)
             ExtensionToolbarItems()
         }
@@ -25,23 +27,14 @@ struct AddressPill: View {
         .frame(height: 30)
         .background(.quaternary.opacity(isHovered ? 1 : 0.75), in: RoundedRectangle(cornerRadius: 8))
         .overlay(alignment: .bottom) {
-            if let tab, tab.isLoading { LoadingBar(progress: tab.estimatedProgress) }
+            if let tab { AddressLoadingBar(tab: tab) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture { store.presentCommandBarForCurrentURL() }
         .padding(.horizontal, 4)
-        .help("Search or enter URL (⌘L)")
-    }
-
-    private func icon(for url: URL?) -> String {
-        switch url?.scheme {
-        case "https": "lock.fill"
-        case "http": "exclamationmark.triangle"
-        case nil: "magnifyingglass"
-        default: "globe"
-        }
+        .help(ShortcutMap.current.hint("Search or enter URL", .openLocation))
     }
 
     private func displayString(_ url: URL) -> String {
@@ -51,16 +44,19 @@ struct AddressPill: View {
 }
 
 /// Thin progress line shown along the bottom edge of the address pill.
-private struct LoadingBar: View {
-    let progress: Double
+/// Its own view, so load progress redraws this line and not the whole pill.
+private struct AddressLoadingBar: View {
+    let tab: Tab
 
     var body: some View {
-        Rectangle()
-            .fill(Color.accentColor)
-            .frame(height: 2)
-            .scaleEffect(x: max(0.05, progress), y: 1, anchor: .leading)
-            .animation(.easeOut(duration: 0.2), value: progress)
-            .transition(.opacity)
+        if tab.isLoading {
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: 2)
+                .scaleEffect(x: max(0.05, tab.estimatedProgress), y: 1, anchor: .leading)
+                .animation(.easeOut(duration: 0.2), value: tab.estimatedProgress)
+                .transition(.opacity)
+        }
     }
 }
 

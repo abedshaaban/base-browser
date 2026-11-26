@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- For the helpers that run no page code: "Base Helper" (network, storage, audio and, on a
+	     working GPU, graphics) and "Base Helper (Alerts)". Chrome gives these no entitlements. -->
+	<!-- Base is signed ad hoc, so there is no team for macOS to match the Chromium framework against
+	     and the helper could not load it otherwise. Remove once Base has a real Developer ID. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

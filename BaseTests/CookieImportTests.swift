@@ -208,7 +208,7 @@ private extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
-private enum SQLiteFixture {
+enum SQLiteFixture {
     static func write(to url: URL, _ sql: String) throws {
         var db: OpaquePointer?
         guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw CookieImportError.database("open") }

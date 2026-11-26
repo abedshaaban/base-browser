@@ -65,10 +65,11 @@ struct SidebarTopRow: View {
         let tab = store.selectedTab
         HStack(spacing: 2) {
             Color.clear.frame(width: 70) // traffic lights
-            ToolbarIconButton(systemImage: "sidebar.left", help: "Toggle Sidebar (⌘S)") {
+            ToolbarIconButton(systemImage: "sidebar.left", help: ShortcutMap.current.hint("Toggle Sidebar", .toggleSidebar)) {
                 store.toggleSidebar()
             }
             Spacer(minLength: 0)
+            DownloadsButton()
             ToolbarIconButton(systemImage: "arrow.left", help: "Back", isEnabled: tab?.canGoBack ?? false) {
                 tab?.goBack()
             }
@@ -103,16 +104,18 @@ struct SidebarAddressField: View {
         let tab = store.selectedTab
         let shape = RoundedRectangle(cornerRadius: 9)
         HStack(spacing: 6) {
-            if tab?.url?.scheme == "https" {
-                Image(systemName: "lock.fill")
+            if let tab, let symbol = tab.security.symbol {
+                Image(systemName: symbol)
                     .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(tab.security == .notSecure ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .help(tab.security.help)
             }
             Text(Self.displayText(for: tab?.url))
                 .font(.system(size: 13))
                 .foregroundStyle(tab?.url == nil ? .tertiary : .secondary)
                 .lineLimit(1)
-                .truncationMode(.middle)
+                // The end of a host name is the part that says whose site it is.
+                .truncationMode(.head)
             Spacer(minLength: 0)
             ExtensionToolbarItems()
         }
@@ -126,7 +129,7 @@ struct SidebarAddressField: View {
         .contentShape(shape)
         .onHover { isHovered = $0 }
         .onTapGesture { store.presentCommandBarForCurrentURL() }
-        .help("Search or enter URL (⌘L)")
+        .help(ShortcutMap.current.hint("Search or enter URL", .openLocation))
     }
 
     static func displayText(for url: URL?) -> String {

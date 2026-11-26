@@ -20,7 +20,7 @@ struct SidebarSpaceSwitcher: View {
             .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize)
             Spacer(minLength: 0)
-            ToolbarIconButton(systemImage: "plus", help: "New Space (⇧⌘N)") {
+            ToolbarIconButton(systemImage: "plus", help: ShortcutMap.current.hint("New Space", .newSpace)) {
                 store.presentSpaceEditor(.create)
             }
         }

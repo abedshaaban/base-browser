@@ -1,0 +1,87 @@
+# SwiftLint rules for Base. Run with `make lint`; `make check` and the pre-commit hook use --strict,
+# so every warning here fails the check.
+
+included:
+  - Base
+  - BaseTests
+
+disabled_rules:
+  # String(decoding:as:) is the non-failing conversion we want for logs and fixtures.
+  - optional_data_string_conversion
+
+opt_in_rules:
+  # Crash prevention
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - fatal_error_message
+  - unowned_variable_capture
+  # Correctness
+  - overridden_super_call
+  - prohibited_super_call
+  - private_swiftui_state
+  - identical_operands
+  - yoda_condition
+  # Clarity
+  - contains_over_first_not_nil
+  - contains_over_filter_count
+  - empty_count
+  - empty_string
+  - first_where
+  - last_where
+  - sorted_first_last
+  - redundant_nil_coalescing
+  - toggle_bool
+  - modifier_order
+  - closure_spacing
+
+line_length:
+  warning: 160
+  ignores_urls: true
+
+file_length:
+  warning: 600
+  error: 1000
+
+type_body_length:
+  warning: 450
+  error: 700
+
+function_body_length:
+  warning: 60
+  error: 120
+
+cyclomatic_complexity:
+  warning: 12
+  error: 20
+
+# Allows a state enum inside a model inside its owner (DownloadManager.Item.State).
+nesting:
+  type_level: 2
+
+large_tuple:
+  warning: 4
+  error: 6
+
+# Short names are fine for closure parameters and loop indices (`i`, `db`, `fm`).
+identifier_name:
+  min_length: 1
+  max_length: 50
+
+# Multi-line collection literals end with a comma, so adding a line is a one-line diff.
+trailing_comma:
+  mandatory_comma: true
+
+custom_rules:
+  no_print:
+    name: "No print()"
+    regex: '^\s*(debugPrint|print)\('
+    message: "Use NSLog or os.Logger so output reaches Console; print() is lost outside Xcode."
+    severity: warning
+  no_real_app_support_path:
+    name: "Use AppPaths"
+    regex: 'applicationSupportDirectory'
+    excluded:
+      - "Base/App/AppPaths\\.swift"
+      - "BaseTests/.*"
+    message: "Go through AppPaths.supportDirectory so tests never read or write the user's real browser data."
+    severity: error

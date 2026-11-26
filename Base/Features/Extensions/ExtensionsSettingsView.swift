@@ -7,6 +7,23 @@ struct ExtensionsSettingsView: View {
     private var host: ExtensionHost { .shared }
 
     var body: some View {
+        // Extensions are loaded by WebKit's extension support. Under Chromium nothing here would
+        // do anything, so the pane says why instead of offering it.
+        if PageEngine.current == .chromium {
+            ContentUnavailableView(
+                "Extensions Need the WebKit Engine",
+                systemImage: "puzzlepiece.extension",
+                description: Text("""
+                    Base is running on Chromium, and extensions don’t work with it yet. To use them, set the page engine \
+                    to WebKit in Settings → General and restart Base. Extensions you installed before are kept.
+                    """)
+            )
+        } else {
+            manager
+        }
+    }
+
+    private var manager: some View {
         VStack(alignment: .leading, spacing: 10) {
             if host.records.isEmpty {
                 ContentUnavailableView(

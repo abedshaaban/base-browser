@@ -21,6 +21,7 @@ struct NavigationBar: View {
                 }
             }
             AddressPill()
+            DownloadsButton()
             ToolbarIconButton(systemImage: "sidebar.left", help: "Switch to Sidebar Layout") {
                 store.layoutMode = .sidebar
             }

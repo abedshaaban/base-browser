@@ -1,5 +1,14 @@
 import Foundation
+import os
 import SQLite3
+
+/// A page visit read from another browser's history.
+nonisolated struct ImportedVisit: Sendable, Hashable {
+    var url: URL
+    var title: String
+    var visitCount: Int
+    var lastVisitedAt: Date
+}
 
 nonisolated struct HistoryEntry: Identifiable, Hashable, Sendable {
     var id: String { url.absoluteString }
@@ -19,19 +28,21 @@ nonisolated final class HistoryStore: @unchecked Sendable {
     private let queue = DispatchQueue(label: "base.history", qos: .userInitiated)
     private let databaseURL: URL
     private var db: OpaquePointer?
+    /// Compiled statements by their SQL, reused across calls (an import runs the same one 20,000 times).
+    private var statements: [String: OpaquePointer] = [:]
 
     init(databaseURL: URL = HistoryStore.defaultDatabaseURL) {
         self.databaseURL = databaseURL
     }
 
     static var defaultDatabaseURL: URL {
-        URL.applicationSupportDirectory.appending(path: "Base/history.sqlite")
+        AppPaths.supportDirectory.appending(path: "history.sqlite")
     }
 
     // MARK: Writing
 
     func record(url: URL, title: String, profileID: UUID) {
-        guard let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return }
+        guard let url = Self.storable(url) else { return }
         let values: [SQLValue] = [
             .text(profileID.uuidString), .text(url.absoluteString), .text(Self.normalizedHost(of: url)),
             .text(title), .double(Date.now.timeIntervalSince1970),
@@ -48,6 +59,32 @@ nonisolated final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Adds visits read from another browser. A page already in the history keeps the larger visit
+    /// count and the later date, so importing twice changes nothing. Returns once the rows are written.
+    func importVisits(_ visits: [ImportedVisit], profileID: UUID) async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                execute("BEGIN", [])
+                for visit in visits {
+                    guard let url = Self.storable(visit.url) else { continue }
+                    execute("""
+                        INSERT INTO visits (profile_id, url, host, title, visit_count, last_visited_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(profile_id, url) DO UPDATE SET
+                            visit_count = MAX(visits.visit_count, excluded.visit_count),
+                            last_visited_at = MAX(visits.last_visited_at, excluded.last_visited_at),
+                            title = CASE WHEN visits.title <> '' THEN visits.title ELSE excluded.title END
+                        """, [
+                            .text(profileID.uuidString), .text(url.absoluteString), .text(Self.normalizedHost(of: url)),
+                            .text(visit.title), .double(Double(max(visit.visitCount, 1))), .double(visit.lastVisitedAt.timeIntervalSince1970),
+                        ])
+                }
+                execute("COMMIT", [])
+                continuation.resume()
+            }
+        }
+    }
+
     func delete(url: URL, profileID: UUID) {
         queue.async { [self] in
             execute("DELETE FROM visits WHERE profile_id = ? AND url = ?", [.text(profileID.uuidString), .text(url.absoluteString)])
@@ -55,14 +92,39 @@ nonisolated final class HistoryStore: @unchecked Sendable {
     }
 
     func clear(profileID: UUID) {
-        queue.async { [self] in execute("DELETE FROM visits WHERE profile_id = ?", [.text(profileID.uuidString)]) }
+        queue.async { [self] in
+            execute("DELETE FROM visits WHERE profile_id = ?", [.text(profileID.uuidString)])
+            truncateLog()
+        }
     }
 
     func clearAll() {
         queue.async { [self] in
             execute("DELETE FROM visits", [])
             execute("VACUUM", [])
+            truncateLog()
         }
+    }
+
+    /// Waits for queued writes and closes the database. Called when the app quits, so the last
+    /// pages visited aren't lost; the store reopens by itself if it is used again.
+    func flush() {
+        queue.sync {
+            statements.values.forEach { sqlite3_finalize($0) }
+            statements = [:]
+            sqlite3_close(db)
+            db = nil
+        }
+    }
+
+    /// The address as history keeps it: web pages and files only, and never with a user name or
+    /// password in it (`https://user:secret@host/`).
+    static func storable(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme) else { return nil }
+        guard url.user() != nil || url.password() != nil, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.user = nil
+        components.password = nil
+        return components.url
     }
 
     // MARK: Reading
@@ -74,11 +136,20 @@ nonisolated final class HistoryStore: @unchecked Sendable {
 
     /// Entries matching `query` (all tokens, against url and title), ranked by frecency with
     /// host-prefix matches boosted. An empty query returns the most recent visits.
+    ///
+    /// Cancelling the calling task skips a search that hasn't started yet, so fast typing doesn't
+    /// queue up one full scan per keystroke.
     func results(matching query: String, profileID: UUID? = nil, limit: Int = 8) async -> [HistoryEntry] {
-        await withCheckedContinuation { continuation in
-            queue.async { [self] in
-                continuation.resume(returning: runSearch(query, profileID: profileID, limit: limit))
+        let isCancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    let skip = isCancelled.withLock { $0 }
+                    continuation.resume(returning: skip ? [] : runSearch(query, profileID: profileID, limit: limit))
+                }
             }
+        } onCancel: {
+            isCancelled.withLock { $0 = true }
         }
     }
 
@@ -115,7 +186,7 @@ nonisolated final class HistoryStore: @unchecked Sendable {
             order = "ORDER BY last_visited_at DESC LIMIT \(limit * (profileID == nil ? 4 : 1))"
         } else {
             // Coarse frecency to pick candidates; refined below.
-            order = "ORDER BY visit_count / (1.0 + (? - last_visited_at) / 604800.0) DESC LIMIT \(max(limit * 25, 200))"
+            order = "ORDER BY visit_count / (1.0 + (? - last_visited_at) / 604800.0) DESC LIMIT \(min(max(limit * 25, 200), 2_000))"
             values.append(.double(now))
         }
 
@@ -169,9 +240,11 @@ nonisolated final class HistoryStore: @unchecked Sendable {
             sqlite3_close(handle)
             return nil
         }
+        // secure_delete: removed rows are overwritten, so cleared history isn't left in the file.
         let schema = """
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
+            PRAGMA secure_delete = ON;
             CREATE TABLE IF NOT EXISTS visits (
                 profile_id TEXT NOT NULL,
                 url TEXT NOT NULL,
@@ -195,14 +268,33 @@ nonisolated final class HistoryStore: @unchecked Sendable {
         query(sql, values) { _ in }
     }
 
-    private func query(_ sql: String, _ values: [SQLValue], row: (OpaquePointer) -> Void) {
-        guard let db = openIfNeeded() else { return }
+    /// Deleted rows also sit in the write-ahead log until it is folded back into the database.
+    private func truncateLog() {
+        execute("PRAGMA wal_checkpoint(TRUNCATE)", [])
+    }
+
+    private func prepared(_ sql: String, in db: OpaquePointer) -> OpaquePointer? {
+        if let statement = statements[sql] { return statement }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             NSLog("Base: history query failed: \(String(cString: sqlite3_errmsg(db)))")
-            return
+            return nil
         }
-        defer { sqlite3_finalize(statement) }
+        // Searches differ by word count and limit, so the set stays small; start over if it doesn't.
+        if statements.count >= 64 {
+            statements.values.forEach { sqlite3_finalize($0) }
+            statements = [:]
+        }
+        statements[sql] = statement
+        return statement
+    }
+
+    private func query(_ sql: String, _ values: [SQLValue], row: (OpaquePointer) -> Void) {
+        guard let db = openIfNeeded(), let statement = prepared(sql, in: db) else { return }
+        defer {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+        }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (index, value) in values.enumerated() {
             switch value {

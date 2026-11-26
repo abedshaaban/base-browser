@@ -61,7 +61,7 @@ struct TabStrip: View {
                     withAnimation(.snappy) { proxy.scrollTo(id) }
                 }
             }
-            ToolbarIconButton(systemImage: "plus", help: "New Tab (⌘T)") { store.presentCommandBarForNewTab() }
+            ToolbarIconButton(systemImage: "plus", help: ShortcutMap.current.hint("New Tab", .newTab)) { store.presentCommandBarForNewTab() }
                 .frame(width: newTabButtonWidth)
             Spacer(minLength: 0)
         }
@@ -186,6 +186,8 @@ struct TopBarTab: View {
     }
 
     @ViewBuilder private var menu: some View {
+        Button("Reload Tab") { tab.reload() }
+            .disabled(tab.isSuspended)
         Button(isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
         Button("Duplicate Tab") { store.duplicate(tab) }
         Button("Copy Link") { store.copyLink(of: tab) }
@@ -199,6 +201,10 @@ struct TopBarTab: View {
         .disabled(others.isEmpty)
         Divider()
         Button("Close Tab") { store.close(tab) }
+        Button("Close Other Tabs") { store.closeOtherTabs(keeping: tab) }
+            .disabled(!store.hasOtherTabs(than: tab))
+        Button("Close Tabs to the Right") { store.closeTabs(after: tab) }
+            .disabled(!store.hasTabs(after: tab))
     }
 }
 

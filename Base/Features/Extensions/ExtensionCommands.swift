@@ -8,11 +8,17 @@ struct ExtensionCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Extensions") {
+            // Extensions only load on WebKit; under Chromium the menu says so and offers no installs.
+            let isAvailable = PageEngine.current == .webKit
+            if !isAvailable { Text("Not Available with the Chromium Engine") }
             SettingsLink { Text("Manage Extensions…") }
             Divider()
-            Button("Install from Folder…") { ExtensionHost.shared.chooseFolderToInstall() }
-            Button("Install from File (.zip/.crx)…") { ExtensionHost.shared.chooseArchiveToInstall() }
-            Button("Add from Chrome Web Store…") { ExtensionHost.shared.promptForWebStoreInstall() }
+            Group {
+                Button("Install from Folder…") { ExtensionHost.shared.chooseFolderToInstall() }
+                Button("Install from File (.zip/.crx)…") { ExtensionHost.shared.chooseArchiveToInstall() }
+                Button("Add from Chrome Web Store…") { ExtensionHost.shared.promptForWebStoreInstall() }
+            }
+            .disabled(!isAvailable)
         }
     }
 }

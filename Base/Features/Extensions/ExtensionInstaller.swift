@@ -28,6 +28,7 @@ nonisolated enum ExtensionInstaller {
         case invalidWebStoreInput
         case download(String)
         case unzip(String)
+        case unsafeContents(String)
 
         var errorDescription: String? {
             switch self {
@@ -37,12 +38,13 @@ nonisolated enum ExtensionInstaller {
             case .invalidWebStoreInput: "Enter a Chrome Web Store URL or a 32-character extension ID."
             case .download(let reason): "Download failed: \(reason)"
             case .unzip(let reason): "Could not unpack the extension: \(reason)"
+            case .unsafeContents(let reason): "The extension can't be installed: \(reason)"
             }
         }
     }
 
     static var directory: URL {
-        let dir = URL.applicationSupportDirectory.appending(path: "Base/Extensions", directoryHint: .isDirectory)
+        let dir = AppPaths.supportDirectory.appending(path: "Extensions", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -61,6 +63,8 @@ nonisolated enum ExtensionInstaller {
     }
 
     static func webStoreDownloadURL(id: String) -> URL {
+        // `id` is validated as 32 lowercase letters by `webStoreID(from:)`, so this always parses.
+        // swiftlint:disable:next force_unwrapping
         URL(string: "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=141.0&acceptformat=crx2,crx3&x=id%3D\(id)%26uc")!
     }
 
@@ -73,6 +77,7 @@ nonisolated enum ExtensionInstaller {
             try fm.copyItem(at: folder, to: destination)
         case .archive(let file):
             try unpack(try Data(contentsOf: file), into: destination)
+            try validate(destination)
         case .webStore(let id):
             var request = URLRequest(url: webStoreDownloadURL(id: id))
             request.setValue(
@@ -84,9 +89,31 @@ nonisolated enum ExtensionInstaller {
                 throw Failure.download("HTTP \(http.statusCode)")
             }
             guard !data.isEmpty else { throw Failure.download("The Web Store returned no package (the extension may not exist).") }
+            guard data.count <= maxPackageBytes else { throw Failure.unsafeContents("the package is unreasonably large.") }
             try unpack(data, into: destination)
+            try validate(destination)
         }
         try hoistManifest(in: destination)
+    }
+
+    static let maxPackageBytes = 200 * 1024 * 1024
+    static let maxUnpackedBytes = 500 * 1024 * 1024
+
+    /// An extension's files are served to its pages. A link inside a downloaded package could point
+    /// anywhere on the Mac and expose whatever it points to, so packages containing links are
+    /// refused, as are ones that unpack to an absurd size. (A folder the user picked is theirs to judge.)
+    static func validate(_ root: URL) throws {
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: []) else { return }
+        var total = 0
+        for case let file as URL in files {
+            let values = try file.resourceValues(forKeys: Set(keys))
+            if values.isSymbolicLink == true {
+                throw Failure.unsafeContents("it contains a link to another location (\(file.lastPathComponent)).")
+            }
+            total += values.fileSize ?? 0
+            if total > maxUnpackedBytes { throw Failure.unsafeContents("it is unreasonably large once unpacked.") }
+        }
     }
 
     /// Strips a CRX2/CRX3 header if present, then unzips.

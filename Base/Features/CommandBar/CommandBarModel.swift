@@ -6,6 +6,7 @@ enum CommandBarItem: Identifiable {
     case search(SearchEngine, text: String)
     case tab(Tab, spaceName: String)
     case history(HistoryEntry)
+    case bookmark(Bookmark)
     case command(CommandBarAction)
 
     var id: String {
@@ -14,6 +15,7 @@ enum CommandBarItem: Identifiable {
         case .search: "search"
         case .tab(let tab, _): "tab-\(tab.id)"
         case .history(let entry): "history-\(entry.id)"
+        case .bookmark(let bookmark): "bookmark-\(bookmark.id)"
         case .command(let action): "command-\(action.title)"
         }
     }
@@ -42,6 +44,7 @@ final class CommandBarModel {
     @ObservationIgnored private var actions: [CommandBarAction] = []
     @ObservationIgnored private var tabMatches: [CommandBarItem] = []
     @ObservationIgnored private var commandMatches: [CommandBarItem] = []
+    @ObservationIgnored private var bookmarkMatches: [Bookmark] = []
     @ObservationIgnored private var history: [HistoryEntry] = []
     @ObservationIgnored private var historyTask: Task<Void, Never>?
 
@@ -73,6 +76,7 @@ final class CommandBarModel {
         let tokens = Self.tokens(text)
         history = history.filter { Self.matches(tokens, "\($0.title) \($0.url.absoluteString)") }
         tabMatches = matchTabs(tokens)
+        bookmarkMatches = store?.bookmarks.search(tokens, limit: 3) ?? []
         commandMatches = actions
             .filter { action in
                 let words = action.title.lowercased().split(separator: " ")
@@ -106,6 +110,7 @@ final class CommandBarModel {
         case .open(_, let text), .search(_, let text): go(text, store: store)
         case .tab(let tab, _): store.select(tab)
         case .history(let entry): go(entry.url.absoluteString, store: store)
+        case .bookmark(let bookmark): if let url = bookmark.url { go(url.absoluteString, store: store) }
         case .command(let action): action.perform()
         }
     }
@@ -153,9 +158,13 @@ final class CommandBarModel {
 
         let commands = commandMatches.prefix(3)
         let openURLs = Set(tabMatches.compactMap { if case .tab(let tab, _) = $0 { tab.url } else { nil } })
+        // Bookmarks are pages the user chose to keep, so they come before pages merely visited.
+        let bookmarks = bookmarkMatches.filter { $0.url != topURL && !($0.url.map(openURLs.contains) ?? false) }.prefix(2)
+        result += bookmarks.map(CommandBarItem.bookmark)
+        let bookmarked = Set(bookmarks.compactMap { $0.url.map(Bookmark.key) })
         let historyRoom = max(0, Self.maxItems - result.count - commands.count)
         result += history
-            .filter { $0.url != topURL && !openURLs.contains($0.url) }
+            .filter { $0.url != topURL && !openURLs.contains($0.url) && !bookmarked.contains(Bookmark.key(for: $0.url)) }
             .prefix(historyRoom)
             .map(CommandBarItem.history)
         result += commands
@@ -201,32 +210,43 @@ final class CommandBarModel {
 
 extension CommandBarAction {
     static func standard(store: BrowserStore, openSettings: @escaping () -> Void) -> [CommandBarAction] {
+        let keys = ShortcutMap.current
         var actions = [
-            CommandBarAction(title: "New Space", icon: "square.stack", shortcut: "⇧⌘N") {
+            CommandBarAction(title: "New Space", icon: "square.stack", shortcut: keys[.newSpace]?.display) {
                 store.presentSpaceEditor(.create)
             },
-            CommandBarAction(title: "Toggle Sidebar", icon: "sidebar.left", shortcut: "⌘S") {
+            CommandBarAction(title: "Toggle Sidebar", icon: "sidebar.left", shortcut: keys[.toggleSidebar]?.display) {
                 store.toggleSidebar()
             },
             store.layoutMode == .sidebar
                 ? CommandBarAction(title: "Switch to Top Bar Layout", icon: "rectangle.topthird.inset.filled") { store.layoutMode = .topBar }
                 : CommandBarAction(title: "Switch to Sidebar Layout", icon: "sidebar.left") { store.layoutMode = .sidebar },
-            CommandBarAction(title: "Reopen Closed Tab", icon: "arrow.uturn.backward", shortcut: "⇧⌘T") {
+            CommandBarAction(title: "Reopen Closed Tab", icon: "arrow.uturn.backward", shortcut: keys[.reopenClosedTab]?.display) {
                 store.reopenLastClosedTab()
             },
-            CommandBarAction(title: "Show History", icon: "clock", shortcut: "⌘Y") { store.showHistory() },
-            CommandBarAction(title: "Clear History", icon: "trash") { store.confirmClearHistory() },
+            CommandBarAction(title: "Show History", icon: "clock", shortcut: keys[.showHistory]?.display) { store.showHistory() },
+            CommandBarAction(title: "Show Bookmarks", icon: "star", shortcut: keys[.showBookmarks]?.display) { store.showBookmarks() },
+            CommandBarAction(title: "Clear History", icon: "trash", shortcut: keys[.clearHistory]?.display) { store.confirmClearHistory() },
             CommandBarAction(title: "Settings", icon: "gearshape", shortcut: "⌘,", perform: openSettings),
+            CommandBarAction(title: "Set Up Base", icon: "sparkles") { store.isSetupPresented = true },
+            CommandBarAction(title: "Keyboard Shortcuts", icon: "keyboard") {
+                SettingsTab.shortcuts.select()
+                openSettings()
+            },
         ]
         if let tab = store.selectedTab {
             let pinned = store.space(containing: tab)?.isPinned(tab) ?? false
             actions += [
-                CommandBarAction(title: pinned ? "Unpin Tab" : "Pin Tab", icon: pinned ? "pin.slash" : "pin", shortcut: "⌘D") {
+                CommandBarAction(title: pinned ? "Unpin Tab" : "Pin Tab", icon: pinned ? "pin.slash" : "pin", shortcut: keys[.pinTab]?.display) {
                     store.togglePin(tab)
                 },
-                CommandBarAction(title: "Copy URL", icon: "link", shortcut: "⇧⌘C") { store.copyCurrentURL() },
-                CommandBarAction(title: "Close Tab", icon: "xmark", shortcut: "⌘W") { store.close(tab) },
-                CommandBarAction(title: "Reload Page", icon: "arrow.clockwise", shortcut: "⌘R") { tab.reload() },
+                CommandBarAction(title: "Copy URL", icon: "link", shortcut: keys[.copyURL]?.display) { store.copyCurrentURL() },
+                CommandBarAction(
+                    title: tab.url.map(store.bookmarks.contains) == true ? "Remove Bookmark" : "Bookmark This Page",
+                    icon: "star", shortcut: keys[.bookmarkPage]?.display
+                ) { store.toggleBookmarkForCurrentPage() },
+                CommandBarAction(title: "Close Tab", icon: "xmark", shortcut: keys[.closeTab]?.display) { store.close(tab) },
+                CommandBarAction(title: "Reload Page", icon: "arrow.clockwise", shortcut: keys[.reload]?.display) { tab.reload() },
             ]
         }
         return actions

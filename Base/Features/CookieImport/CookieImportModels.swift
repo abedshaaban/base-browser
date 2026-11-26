@@ -78,6 +78,10 @@ nonisolated enum CookieImportError: LocalizedError, Equatable {
     case databaseNotFound(String)
     case fullDiskAccessRequired
     case keychainDenied(service: String)
+    /// macOS turned the request down by itself, without showing its "allow access" question.
+    case keychainRefused(service: String)
+    /// The app's files changed while it was running, which makes macOS refuse keychain requests.
+    case appChangedWhileRunning
     case keychainItemNotFound(service: String)
     case keychainFailure(service: String, status: Int32)
     case database(String)
@@ -86,19 +90,23 @@ nonisolated enum CookieImportError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .databaseNotFound(let path):
-            "No cookie database found at \(path)."
+            "Nothing to import was found at \(path)."
         case .fullDiskAccessRequired:
-            "Base needs Full Disk Access to read Safari's cookies. Grant it in System Settings → Privacy & Security → Full Disk Access, then try again."
+            "Base needs Full Disk Access to read Safari's data. Grant it in System Settings → Privacy & Security → Full Disk Access, then try again."
         case .keychainDenied(let service):
             "Keychain access to “\(service)” was denied. Try again and choose “Allow” when macOS asks."
+        case .keychainRefused(let service):
+            "macOS refused access to “\(service)” without asking. Quit and reopen Base, then try again."
+        case .appChangedWhileRunning:
+            "Base was updated while it was open, so macOS won’t let it ask for your keychain. Quit and reopen Base, then import again."
         case .keychainItemNotFound(let service):
             "The keychain item “\(service)” wasn't found. Open the browser once so it creates its encryption key."
         case .keychainFailure(let service, let status):
             "Couldn't read “\(service)” from the keychain (error \(status))."
         case .database(let message):
-            "Couldn't read the cookie database: \(message)"
+            "Couldn't read the browser's data: \(message)"
         case .invalidFormat(let message):
-            "The cookie file has an unexpected format: \(message)"
+            "The file has an unexpected format: \(message)"
         }
     }
 }

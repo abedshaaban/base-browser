@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- For "Base Helper (Renderer)" and "Base Helper (GPU)", the same split Chrome uses. -->
+	<!-- The renderer compiles JavaScript and WebAssembly to machine code as the page runs; without
+	     this every page crashes on load. The GPU helper is only started when Chromium has to draw
+	     WebGL in software, which compiles shaders the same way. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<!-- Base is signed ad hoc, so there is no team for macOS to match the Chromium framework against
+	     and the helper could not load it otherwise. Remove once Base has a real Developer ID. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

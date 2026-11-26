@@ -41,11 +41,11 @@ struct PrivacySettingsView: View {
         }
     }
 
-    private func run(_ done: String, _ work: @escaping () async -> Void) {
+    /// `work` says whether everything was cleared; "done" is only shown when it was.
+    private func run(_ done: String, _ work: @escaping () async -> Bool) {
         status = "Clearing…"
         Task {
-            await work()
-            status = done
+            status = await work() ? done : "Some of it couldn’t be cleared. Try again."
         }
     }
 }

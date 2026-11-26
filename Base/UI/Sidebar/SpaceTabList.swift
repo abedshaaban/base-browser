@@ -8,15 +8,16 @@ struct SpaceTabList: View {
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
 
-    private let gridColumns = [GridItem(.adaptive(minimum: 46, maximum: 120), spacing: 6)]
+    private static let gridColumns = [GridItem(.adaptive(minimum: 46, maximum: 120), spacing: 6)]
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 2) {
+            // Lazy: with hundreds of tabs only the rows in view are built and kept up to date.
+            LazyVStack(alignment: .leading, spacing: 2) {
                 SpaceHeader(space: space)
 
                 if !space.pinnedTabs.isEmpty {
-                    LazyVGrid(columns: gridColumns, spacing: 6) {
+                    LazyVGrid(columns: Self.gridColumns, spacing: 6) {
                         ForEach(space.pinnedTabs) { tab in
                             reorderable(SidebarPinnedTile(tab: tab, space: space), tab: tab, pinned: true)
                         }
@@ -237,7 +238,7 @@ private struct SidebarNewTabRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture { store.presentCommandBarForNewTab() }
-        .help("New Tab (⌘T)")
+        .help(ShortcutMap.current.hint("New Tab", .newTab))
     }
 }
 
@@ -248,6 +249,8 @@ private struct SidebarTabMenuItems: View {
     @Environment(BrowserStore.self) private var store
 
     var body: some View {
+        Button("Reload Tab") { tab.reload() }
+            .disabled(tab.isSuspended)
         Button(space.isPinned(tab) ? "Unpin Tab" : "Pin Tab") {
             withAnimation(.snappy) { store.togglePin(tab) }
         }
@@ -266,5 +269,9 @@ private struct SidebarTabMenuItems: View {
         }
         Divider()
         Button("Close Tab") { withAnimation(.snappy) { store.close(tab) } }
+        Button("Close Other Tabs") { withAnimation(.snappy) { store.closeOtherTabs(keeping: tab) } }
+            .disabled(!store.hasOtherTabs(than: tab))
+        Button("Close Tabs Below") { withAnimation(.snappy) { store.closeTabs(after: tab) } }
+            .disabled(!store.hasTabs(after: tab))
     }
 }

@@ -20,8 +20,23 @@ final class BrowserStore {
     /// Command bar (⌘T / ⌘L) presentation, owned by the CommandBar feature.
     var commandBar = CommandBarState()
 
+    /// Find-on-page bar (⌘F), owned by the Find feature.
+    var findBar = FindBarState()
+    /// True while a page (a video, usually) has the whole window to itself.
+    var isPageFullscreen = false
+    @ObservationIgnored var pageEnteredWindowFullscreen = false
+    /// The Chromium page that has the screen while `isPageFullscreen` is set.
+    @ObservationIgnored weak var fullscreenPage: ChromiumPage?
+    @ObservationIgnored var fullscreenExitObserver: (any NSObjectProtocol)?
+
     /// Create / edit space pop-up presentation.
     var spaceEditor: SpaceEditorRequest?
+
+    /// The first-run setup assistant (also under Base → Set Up Base…).
+    var isSetupPresented = false
+
+    /// Saved pages. Every window of the app shares one set; tests get their own next to their state file.
+    @ObservationIgnored let bookmarks: BookmarkStore
 
     /// Hooks other features (e.g. extensions) use to customize every new web view configuration.
     @ObservationIgnored var configurationHooks: [(WKWebViewConfiguration, Profile) -> Void] = []
@@ -30,18 +45,35 @@ final class BrowserStore {
     @ObservationIgnored var tabEventObservers: [(TabEvent) -> Void] = []
 
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private var maintenanceTimer: Timer?
-    @ObservationIgnored private let stateURL: URL
+    // Used by the persistence and maintenance extensions.
+    @ObservationIgnored var saveTask: Task<Void, Never>?
+    @ObservationIgnored var saveDeadline: ContinuousClock.Instant?
+    @ObservationIgnored var maintenanceTimer: Timer?
+    @ObservationIgnored var memoryPressure: (any DispatchSourceMemoryPressure)?
+    @ObservationIgnored let sessionWriter: SessionWriter
+    /// Idle time is counted from here at the earliest: tabs don't age while the app is quit.
+    @ObservationIgnored var launchedAt = Date.now
 
-    init(stateURL: URL = BrowserStore.defaultStateURL) {
-        self.stateURL = stateURL
+    /// A private store keeps nothing: no saved session, no history, and cookies live in memory
+    /// until the private window closes.
+    let isPrivate: Bool
+
+    init(stateURL: URL = BrowserStore.defaultStateURL, isPrivate: Bool = false) {
+        sessionWriter = SessionWriter(url: stateURL)
+        self.isPrivate = isPrivate
+        bookmarks = stateURL == BrowserStore.defaultStateURL
+            ? .shared
+            : BookmarkStore(fileURL: stateURL.deletingLastPathComponent().appending(path: "bookmarks.json"))
         self.layoutMode = UserDefaults.standard.string(forKey: DefaultsKey.layoutMode)
             .flatMap(LayoutMode.init(rawValue:)) ?? .sidebar
 
-        if let data = try? Data(contentsOf: stateURL),
-           let state = try? JSONDecoder().decode(AppStateRecord.self, from: data),
-           !state.spaces.isEmpty, !state.profiles.isEmpty {
+        if isPrivate {
+            let (profile, space) = BrowserStore.makePrivateSession()
+            profiles = [profile]
+            spaces = [space]
+            activeSpaceID = space.id
+            recentlyClosed = []
+        } else if let state = BrowserStore.loadState(from: stateURL) {
             profiles = state.profiles
             spaces = state.spaces.map(BrowserStore.makeSpace)
             activeSpaceID = state.activeSpaceID ?? state.spaces[0].id
@@ -58,6 +90,7 @@ final class BrowserStore {
         if !spaces.contains(where: { $0.id == activeSpaceID }) { activeSpaceID = spaces[0].id }
         for tab in spaces.flatMap(\.allTabs) { tab.owner = self }
         startMaintenance()
+        if PageEngine.current == .chromium { observeWindowFullscreenExit() }
     }
 
     // MARK: Derived state
@@ -73,7 +106,7 @@ final class BrowserStore {
     /// Each profile gets an isolated, persistent cookie/storage jar.
     func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
-        let store = WKWebsiteDataStore(forIdentifier: profileID)
+        let store = AppPaths.isIsolated || isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: profileID)
         dataStores[profileID] = store
         return store
     }
@@ -84,7 +117,11 @@ final class BrowserStore {
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
+        // Pop-ups need a click; a page can't open windows by itself.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         ContextMenuBridge.install(in: configuration)
+        LinkHoverBridge.install(in: configuration)
+        PageCompatibility.install(in: configuration)
         WebInspector.enableDeveloperExtras(in: configuration)
         if let profile = profile(id: profileID) {
             for hook in configurationHooks { hook(configuration, profile) }
@@ -123,7 +160,8 @@ final class BrowserStore {
 
     func deleteSpace(_ space: Space) {
         guard spaces.count > 1 else { return }
-        space.allTabs.forEach { $0.suspend() }
+        // Closed like any other tabs: they can be reopened, and observers (extensions) hear about it.
+        space.allTabs.reversed().forEach { close($0) }
         spaces.removeAll { $0.id == space.id }
         if activeSpaceID == space.id { activeSpaceID = spaces[0].id }
         scheduleSave()
@@ -132,6 +170,7 @@ final class BrowserStore {
     func selectSpace(_ space: Space) {
         activeSpaceID = space.id
         space.selectedTab?.lastActiveAt = .now
+        endPageFullscreenIfHidden()
         scheduleSave()
     }
 
@@ -162,7 +201,7 @@ final class BrowserStore {
         if select {
             self.select(tab)
         } else if url != nil {
-            _ = webView(for: tab) // background tabs start loading right away
+            wake(tab) // background tabs start loading right away
         }
         scheduleSave()
         return tab
@@ -179,7 +218,7 @@ final class BrowserStore {
     func navigate(input: String) {
         guard let url = URLInput.url(from: input) else { return }
         if let tab = selectedTab {
-            _ = webView(for: tab)
+            wake(tab)
             tab.load(url)
         } else {
             openTab(url: url)
@@ -187,7 +226,7 @@ final class BrowserStore {
     }
 
     /// Wraps a web view WebKit created for `window.open` / target=_blank.
-    func adoptTab(webView: WKWebView, url: URL?, after anchor: Tab) {
+    func adoptTab(webView: WKWebView, url: URL? = nil, after anchor: Tab) {
         let space = space(containing: anchor) ?? activeSpace
         let tab = Tab(profileID: space.profileID, url: url)
         tab.owner = self
@@ -205,13 +244,14 @@ final class BrowserStore {
         space.selectedTabID = tab.id
         tab.lastActiveAt = .now
         if previous?.id != tab.id { emit(.activated(tab, previous: previous)) }
+        endPageFullscreenIfHidden()
         scheduleSave()
     }
 
-    func close(_ tab: Tab) {
+    /// `remember: false` skips the reopen list, for tabs that never showed a page.
+    func close(_ tab: Tab, remember: Bool = true) {
         guard let space = space(containing: tab) else { return }
-        recentlyClosed.insert(tab.record, at: 0)
-        recentlyClosed = Array(recentlyClosed.prefix(50))
+        if remember { rememberClosed(tab.record) }
 
         let ordered = space.allTabs
         let index = ordered.firstIndex { $0.id == tab.id } ?? 0
@@ -231,10 +271,38 @@ final class BrowserStore {
         if let tab = selectedTab { close(tab) }
     }
 
+    /// Quitting with Chromium: the pages are about to close, and Chromium's back/forward list goes with
+    /// each one. Every tab takes its own copy now (see `Tab`'s "Saved history") for the session file.
+    func keepPageHistoriesForQuit() {
+        for tab in spaces.flatMap(\.allTabs) { tab.keepPageHistory() }
+    }
+
+    static let recentlyClosedLimit = 300
+    /// Only the latest closed tabs keep their back/forward history; older ones reopen at their address.
+    /// That keeps the list long (auto-archive can close many tabs at once) without bloating the session file.
+    static let recentlyClosedWithHistory = 25
+
+    private func rememberClosed(_ record: TabRecord) {
+        guard record.url != nil else { return }
+        recentlyClosed.insert(record, at: 0)
+        if recentlyClosed.count > Self.recentlyClosedWithHistory {
+            recentlyClosed[Self.recentlyClosedWithHistory].interactionState = nil
+            recentlyClosed[Self.recentlyClosedWithHistory].history = nil
+        }
+        if recentlyClosed.count > Self.recentlyClosedLimit { recentlyClosed.removeLast(recentlyClosed.count - Self.recentlyClosedLimit) }
+    }
+
     func reopenLastClosedTab() {
-        guard !recentlyClosed.isEmpty else { return }
-        let record = recentlyClosed.removeFirst()
-        let tab = Tab(profileID: activeSpace.profileID, url: record.url, title: record.title, interactionState: record.interactionState)
+        if let record = recentlyClosed.first { reopen(record) }
+    }
+
+    func reopen(_ record: TabRecord) {
+        guard let index = recentlyClosed.firstIndex(where: { $0.id == record.id }) else { return }
+        recentlyClosed.remove(at: index)
+        let tab = Tab(
+            profileID: activeSpace.profileID, url: record.url, title: record.title,
+            interactionState: record.interactionState, history: record.history
+        )
         tab.owner = self
         activeSpace.tabs.insert(tab, at: 0)
         emit(.opened(tab))
@@ -258,19 +326,30 @@ final class BrowserStore {
         from.pinnedTabs.removeAll { $0.id == tab.id }
         from.tabs.removeAll { $0.id == tab.id }
         if from.selectedTabID == tab.id { from.selectedTabID = from.allTabs.first?.id }
-        // Profiles differ per space; a web view can't change data stores, so reload in the new one.
-        let moved = Tab(profileID: space.profileID, url: tab.url, title: tab.title)
+        // Profiles differ per space; a web view can't change data stores, so the tab is recreated
+        // in the new one with its back/forward history.
+        let record = tab.record
+        let moved = Tab(
+            profileID: space.profileID, url: record.url, title: record.title,
+            lastActiveAt: record.lastActiveAt, interactionState: record.interactionState, history: record.history
+        )
+        moved.favicon = tab.favicon
         moved.owner = self
         emit(.closed(tab))
         tab.suspend()
         space.tabs.insert(moved, at: 0)
+        // A space with nothing selected would show an empty page area when switched to.
+        if space.selectedTabID == nil { space.selectedTabID = moved.id }
         emit(.opened(moved))
         scheduleSave()
     }
 
     func moveTabs(in space: Space, pinned: Bool, from source: IndexSet, to destination: Int) {
-        if pinned { space.pinnedTabs.move(fromOffsets: source, toOffset: destination) }
-        else { space.tabs.move(fromOffsets: source, toOffset: destination) }
+        if pinned {
+            space.pinnedTabs.move(fromOffsets: source, toOffset: destination)
+        } else {
+            space.tabs.move(fromOffsets: source, toOffset: destination)
+        }
         scheduleSave()
     }
 
@@ -289,7 +368,7 @@ final class BrowserStore {
 
     /// Called by tabs after each finished navigation.
     func didFinishNavigation(in tab: Tab) {
-        if let url = tab.url { HistoryStore.shared.record(url: url, title: tab.title, profileID: tab.profileID) }
+        if !isPrivate, let url = tab.url { HistoryStore.shared.record(url: url, title: tab.title, profileID: tab.profileID) }
         scheduleSave()
     }
 
@@ -297,7 +376,7 @@ final class BrowserStore {
         for observer in tabEventObservers { observer(event) }
     }
 
-    private func insert(_ tab: Tab, into space: Space, after anchor: Tab?) {
+    func insert(_ tab: Tab, into space: Space, after anchor: Tab?) {
         if let anchor, let index = space.tabs.firstIndex(where: { $0.id == anchor.id }) {
             space.tabs.insert(tab, at: index + 1)
         } else {
@@ -305,75 +384,29 @@ final class BrowserStore {
         }
     }
 
-    // MARK: Memory: suspension & auto-archive
+    // MARK: Private browsing
 
-    private func startMaintenance() {
-        maintenanceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.runMaintenance() }
-        }
+    private static func makePrivateSession() -> (Profile, Space) {
+        let profile = Profile(id: UUID(), name: "Private")
+        return (profile, Space(name: "Private", icon: "eyeglasses", colorHex: "#4A4458", profileID: profile.id))
     }
 
-    func runMaintenance(now: Date = .now) {
-        let defaults = UserDefaults.standard
-        let suspendMinutes = defaults.object(forKey: DefaultsKey.suspendAfterMinutes) as? Int ?? 0
-        let archiveHours = defaults.object(forKey: DefaultsKey.archiveAfterHours) as? Int ?? 12
-        let visibleID = selectedTab?.id
-
-        for space in spaces {
-            for tab in space.allTabs where tab.id != visibleID && !tab.isSuspended {
-                guard suspendMinutes > 0, now.timeIntervalSince(tab.lastActiveAt) > Double(suspendMinutes) * 60 else { continue }
-                if tab.webView?.cameraCaptureState == .active || tab.webView?.microphoneCaptureState == .active { continue }
-                tab.suspend()
-            }
-            if archiveHours > 0 {
-                let stale = space.tabs.filter {
-                    $0.id != space.selectedTabID && now.timeIntervalSince($0.lastActiveAt) > Double(archiveHours) * 3600
-                }
-                stale.forEach(close)
-            }
+    /// Called when the private window closes: drops every tab and the in-memory cookies and site data.
+    func endPrivateSession() {
+        guard isPrivate else { return }
+        for tab in spaces.flatMap(\.allTabs) {
+            emit(.closed(tab))
+            tab.suspend()
         }
-    }
-
-    // MARK: Persistence
-
-    static var defaultStateURL: URL {
-        let dir = URL.applicationSupportDirectory.appending(path: "Base", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appending(path: "state.json")
-    }
-
-    func scheduleSave() {
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            self?.saveNow()
-        }
-    }
-
-    func saveNow() {
-        let state = AppStateRecord(
-            profiles: profiles,
-            spaces: spaces.map(\.record),
-            activeSpaceID: activeSpaceID,
-            recentlyClosed: recentlyClosed
-        )
-        do {
-            let data = try JSONEncoder().encode(state)
-            try data.write(to: stateURL, options: .atomic)
-        } catch {
-            NSLog("Base: failed to save state: \(error)")
-        }
-    }
-
-    private static func makeSpace(from record: SpaceRecord) -> Space {
-        func tab(_ r: TabRecord) -> Tab {
-            Tab(id: r.id, profileID: record.profileID, url: r.url, title: r.title, lastActiveAt: r.lastActiveAt, interactionState: r.interactionState)
-        }
-        return Space(
-            id: record.id, name: record.name, icon: record.icon, colorHex: record.colorHex, profileID: record.profileID,
-            pinnedTabs: record.pinned.map(tab), tabs: record.tabs.map(tab), selectedTabID: record.selectedTabID
-        )
+        let (profile, space) = BrowserStore.makePrivateSession()
+        profiles = [profile]
+        spaces = [space]
+        activeSpaceID = space.id
+        recentlyClosed = []
+        dataStores = [:]
+        findBar = FindBarState()
+        DownloadManager.shared.forgetPrivateDownloads()
+        ChromiumRuntime.forgetPrivateData()
     }
 }
 

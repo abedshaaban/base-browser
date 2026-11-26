@@ -5,3 +5,5 @@ DerivedData/
 xcuserdata/
 *.xcworkspace/
 .claude/
+Vendor/
+build-chromium/
