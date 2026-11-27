@@ -93,6 +93,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// Ends the private session: private pages opened from now on start with nothing. What the session
 /// stored lives in memory only; its context is let go of once its last page has closed.
 + (void)forgetPrivateData;
+
+// Getting ready for a page the user is about to ask for.
+
+/// Looks a site's name up ahead of time, in the profile the page will load in. Only the name
+/// server hears of it: nothing is sent to the site. `host` is a bare name ("example.com"). There is
+/// no private variant: a private window gives nothing away before a page is asked for.
+/// The page still does its own lookup when it loads (Chromium doesn't answer that from this one,
+/// and has no call that opens a connection to a site without a request); what the page is spared
+/// is waiting for an idle connection to the name server to open again.
++ (void)lookUpHost:(NSString *)host profilePath:(NSString *)profilePath;
 @end
 
 /// What was under the pointer when the page's context menu was asked for.

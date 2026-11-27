@@ -28,6 +28,9 @@ A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-
   switched off from the second one on. Pages can't launch other apps in a loop.
 - Downloads are quarantined (Gatekeeper checks them before they run), quitting asks before cancelling active ones.
 - A private window leaves no history, session, site icons, log lines or download list behind.
+- While you type an address in the command bar, Base looks up the name of the site it expects you to open, so the
+  page starts sooner. Only for a site you have bookmarked or been to, never from a private window, and nothing is
+  sent to the site itself before you press Return.
 - Your data lives in a folder only you can read. A session, bookmark or extension file that can't be read is kept
   aside (`*.unreadable-…`) instead of being overwritten, and `state.backup.json` holds the session from the last run.
 - Tabs closed by hand or by auto-archive stay under History → Recently Closed (the last 300).
