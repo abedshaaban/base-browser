@@ -54,6 +54,8 @@ targets:
         # Hand-written keys (URL schemes, permissions) are merged with the generated ones.
         INFOPLIST_FILE: Base/Resources/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Base
+        # Base/Resources/Assets.xcassets, drawn by scripts/app-icon.swift.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         CODE_SIGN_ENTITLEMENTS: Base/Resources/Base.entitlements

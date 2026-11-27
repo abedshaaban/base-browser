@@ -76,6 +76,8 @@ You need Xcode with Swift 6.2 or newer (Xcode 26+), [Homebrew](https://brew.sh),
 make setup   # installs xcodegen, swiftlint and cmake, fetches Chromium, generates Base.xcodeproj, enables the git hooks
 make run     # build and launch
 make release # optimised build with the hardened runtime: build/Build/Products/Release/Base.app
+make install # the same, put in /Applications (INSTALL_DIR=~/Applications for just you)
+make dmg     # the same, as a disk image to install from: build/Base-<version>.dmg
 ```
 
 The `.xcodeproj` is generated from `project.yml` and not checked in. Run `make generate` after adding or removing files.
@@ -93,6 +95,20 @@ programs can't inject code into Base or attach a debugger to it. Because an ad h
 to match, Base and its helpers carry one exception, `disable-library-validation`, without which they could not load
 the Chromium framework; the page and graphics helpers may also create machine code as they run (`allow-jit`), which
 JavaScript needs. Each file in `ChromiumHelper/` and `Base/Resources/Base.entitlements` says why its entries are there.
+
+### Installing
+
+`make install` replaces an earlier Base in /Applications (it goes to the Trash), but not while that one is running
+and never another app called Base. Tabs, spaces, bookmarks and settings live in
+`~/Library/Application Support/Base`, so they carry over from build to build. The build number in Base → About Base
+is the number of commits, so two builds can be told apart.
+
+`make dmg` makes a disk image with Base and a link to Applications, to drag one onto the other. Being signed ad hoc
+and not notarized, a copy downloaded on another Mac is stopped by Gatekeeper the first time: open it from the
+Finder with right-click → Open (or System Settings → Privacy & Security → Open Anyway).
+
+The app icon is drawn by `scripts/app-icon.swift`; `make icon` redraws `Base/Resources/Assets.xcassets` after
+changing it.
 
 ### Keeping Chromium up to date
 

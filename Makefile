@@ -7,8 +7,13 @@ APP       := $(DERIVED)/Build/Products/Debug/Base.app
 RELEASE_APP := $(DERIVED)/Build/Products/Release/Base.app
 XCODEBUILD := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -derivedDataPath $(DERIVED)
 BUILD_LOG := $(DERIVED)/check.log
+VERSION   := $(shell awk '/MARKETING_VERSION/ { print $$2 }' project.yml)
+# The build number goes up with every commit, so each build people run can be told apart (Base → About Base).
+BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
+INSTALL_DIR := /Applications
+LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-.PHONY: setup generate cef cef-latest build run release lint lint-fix test check clean clean-all
+.PHONY: setup generate cef cef-latest build run release install dmg icon lint lint-fix test check clean clean-all
 
 ## Install tools, fetch Chromium, generate the Xcode project and turn on the git hooks.
 setup:
@@ -42,9 +47,32 @@ run: build
 ## Optimised build with the hardened runtime, for everyday use: build/Build/Products/Release/Base.app
 ## The signature check covers the Chromium framework and helper apps inside it.
 release: generate
-	@$(XCODEBUILD) -configuration Release build -quiet
+	@$(XCODEBUILD) -configuration Release build -quiet CURRENT_PROJECT_VERSION=$(BUILD_NUMBER)
 	@codesign --verify --deep --strict $(RELEASE_APP)
-	@echo "Built $(RELEASE_APP)"
+	@echo "Built $(RELEASE_APP) ($(VERSION), build $(BUILD_NUMBER))"
+
+## Build and put Base in /Applications (INSTALL_DIR=~/Applications for just you). An earlier Base
+## there goes to the Trash; another app of the same name is left alone, and so is a Base that's running.
+install: release
+	@if [ -d "$(INSTALL_DIR)/Base.app" ] && \
+		[ "$$(defaults read "$(INSTALL_DIR)/Base.app/Contents/Info" CFBundleIdentifier 2>/dev/null)" != "com.abedshaaban.base" ]; then \
+		echo "$(INSTALL_DIR)/Base.app is another app; not replacing it."; exit 1; fi
+	@if pgrep -qf "$(INSTALL_DIR)/Base.app/Contents/MacOS/Base"; then \
+		echo "Base is running from $(INSTALL_DIR). Quit it, then run 'make install' again."; exit 1; fi
+	@mkdir -p "$(INSTALL_DIR)"
+	@if [ -d "$(INSTALL_DIR)/Base.app" ]; then \
+		mv "$(INSTALL_DIR)/Base.app" "$$HOME/.Trash/Base $$(date +%Y-%m-%d\ %H.%M.%S).app"; fi
+	@ditto $(RELEASE_APP) "$(INSTALL_DIR)/Base.app"
+	@$(LSREGISTER) -f "$(INSTALL_DIR)/Base.app"
+	@echo "Installed $(INSTALL_DIR)/Base.app. Tabs, spaces and settings are kept: they live in ~/Library/Application Support/Base."
+
+## A disk image to install from, with Base and a link to Applications: build/Base-<version>.dmg
+dmg: release
+	@scripts/make-dmg.sh $(RELEASE_APP) $(DERIVED)/Base-$(VERSION).dmg
+
+## Redraw the app icon (Base/Resources/Assets.xcassets) after changing scripts/app-icon.swift.
+icon:
+	@swift scripts/app-icon.swift
 
 ## Style and safety rules from .swiftlint.yml; any violation fails.
 lint:
