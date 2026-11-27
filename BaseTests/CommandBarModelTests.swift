@@ -38,6 +38,15 @@ struct CommandBarModelTests {
         #expect(kinds(model).first == "open")
     }
 
+    /// The text field is made, with the model's text, before the bar starts: it must have the
+    /// address already, or ⌘L opens empty.
+    @Test func hasTheCurrentAddressBeforeItStarts() throws {
+        let store = TestSupport.makeStore()
+        try TestSupport.openTabs(["https://example.com/page"], in: store)
+        #expect(CommandBarModel(store: store, mode: .editCurrentURL).query == "https://example.com/page")
+        #expect(CommandBarModel(store: store, mode: .newTab).query.isEmpty)
+    }
+
     @Test func offersToOpenAddressesAndSearchPhrases() {
         let model = makeModel(TestSupport.makeStore())
         model.update(text: "example.com", allowCompletion: false)

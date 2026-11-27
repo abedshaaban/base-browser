@@ -53,6 +53,8 @@ final class CommandBarModel {
     init(store: BrowserStore, mode: CommandBarState.Mode) {
         self.store = store
         self.mode = mode
+        // The field is made with this text before `start` runs: editing the address starts from it.
+        query = initialText
     }
 
     var initialText: String {
