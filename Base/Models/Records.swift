@@ -214,8 +214,11 @@ enum SearchEngine: String, CaseIterable, Identifiable {
 enum DefaultsKey {
     static let layoutMode = "layoutMode"
     static let searchEngine = "searchEngine"
-    /// Minutes of inactivity before a background tab's page is discarded. 0 = never.
+    /// Minutes of inactivity before a background tab's page is discarded. 0 = never; not set = the
+    /// default (see `TabSleep`).
     static let suspendAfterMinutes = "suspendAfterMinutes"
+    /// Whether idle tabs are suspended sooner on battery and in Low Power Mode. Not set = yes.
+    static let suspendSoonerOnBattery = "suspendSoonerOnBattery"
     /// Hours before unpinned tabs are auto-archived (closed). 0 = never.
     static let archiveAfterHours = "archiveAfterHours"
     static let sidebarWidth = "sidebarWidth"

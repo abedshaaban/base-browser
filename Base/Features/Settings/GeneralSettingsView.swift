@@ -3,7 +3,8 @@ import SwiftUI
 struct GeneralSettingsView: View {
     @Environment(BrowserStore.self) private var store
     @AppStorage(DefaultsKey.searchEngine) private var searchEngine = SearchEngine.google.rawValue
-    @AppStorage(DefaultsKey.suspendAfterMinutes) private var suspendAfterMinutes = 0
+    @AppStorage(DefaultsKey.suspendAfterMinutes) private var suspendAfterMinutes = TabSleep.defaultMinutes
+    @AppStorage(DefaultsKey.suspendSoonerOnBattery) private var suspendSoonerOnBattery = TabSleep.isSoonerOnBatteryByDefault
     @AppStorage(DefaultsKey.archiveAfterHours) private var archiveAfterHours = 12
     @State private var isDefaultBrowser = false
 
@@ -42,6 +43,8 @@ struct GeneralSettingsView: View {
                     Text("Never").tag(0)
                     ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag($0) }
                 }
+                Toggle("Suspend sooner on battery", isOn: $suspendSoonerOnBattery)
+                    .disabled(suspendAfterMinutes == 0)
                 Picker("Archive unpinned tabs after", selection: $archiveAfterHours) {
                     Text("Never").tag(0)
                     Text("12 hours").tag(12)
@@ -50,8 +53,11 @@ struct GeneralSettingsView: View {
                 }
             } footer: {
                 Text("""
-                    Suspended tabs free their memory and reload when selected. Archived tabs are closed and stay under \
-                    History → Recently Closed. Time while Base isn’t running doesn’t count.
+                    Suspended tabs free their memory and reload when selected. On battery a tab is suspended after a \
+                    quarter of the time, and after an eighth in Low Power Mode, but never in under 5 minutes. \
+                    Archived tabs are closed and stay under History → Recently Closed. A tab you have typed in, one \
+                    that is playing sound or in a call, and one with the developer tools open are left alone. \
+                    Time while Base isn’t running doesn’t count.
                     """)
                     .foregroundStyle(.secondary)
                     .font(.caption)

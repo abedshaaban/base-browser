@@ -44,6 +44,10 @@ final class Tab: Identifiable {
     @ObservationIgnored private(set) var savedForward: [TabHistoryEntry] = []
     /// Set when the page's own list has been copied into the saved steps (quitting): it isn't counted twice.
     @ObservationIgnored private var pageHistoryKept = false
+    /// True once the user has given the page that is showing something it would lose (see "Unsent input").
+    @ObservationIgnored private(set) var hasUnsentInput = false
+    /// True once any document this page has shown took input.
+    @ObservationIgnored private var pageHasTakenInput = false
 
     /// True when no page is alive (never loaded, or discarded to save memory).
     private(set) var isSuspended = true
@@ -101,6 +105,7 @@ final class Tab: Identifiable {
         self.page = page
         pageHistoryKept = false
         isSuspended = false
+        forgetInput()
     }
 
     /// Discards the page to reclaim memory, keeping history so it can be restored.
@@ -120,6 +125,7 @@ final class Tab: Identifiable {
         isSuspended = true
         isLoading = false
         hoveredLink = nil
+        forgetInput()
         pageHistoryChanged(canGoBack: false, canGoForward: false)
     }
 
@@ -297,6 +303,8 @@ final class Tab: Identifiable {
         loadError = nil
         beginUserNavigation()
         page.restart(withAddress: target.url.absoluteString)
+        // The page starts over: nothing of what the old one held comes back.
+        forgetInput()
         pageHistoryChanged(canGoBack: false, canGoForward: false)
     }
 
@@ -363,6 +371,36 @@ final class Tab: Identifiable {
         endNavigation()
         isLoading = false
         loadError = .crashed(url: url)
+        // Whatever was typed went with the process; there is nothing left to keep the page for.
+        forgetInput()
+    }
+
+    // MARK: Unsent input
+    // A suspended tab loads its address again when it is selected, so anything typed into the page
+    // and not sent yet (a half-written message, a form) would be gone. A tab the user has typed in
+    // is therefore never suspended or archived by itself. "Typed in" is noted from outside the
+    // page's reach (see "Unsent input" in BaseChromium.mm) and is never taken back while the same
+    // document shows: Base can't tell a sent message from a draft, and guessing "sent" wrongly
+    // loses work, while guessing "not sent" only keeps a page in memory.
+
+    /// The user typed in the page, pasted into it, changed one of its form controls or dropped
+    /// something on it.
+    func noteInput() {
+        guard page != nil else { return }
+        hasUnsentInput = true
+        pageHasTakenInput = true
+    }
+
+    /// The page shows another document. A new one starts with nothing typed. One reached with
+    /// Back or Forward comes back with its form filled in as it was left (Chromium keeps that), so
+    /// if anything was typed in this page before, it may be on screen again.
+    func documentArrived(fromHistory: Bool) {
+        hasUnsentInput = fromHistory && pageHasTakenInput
+    }
+
+    private func forgetInput() {
+        hasUnsentInput = false
+        pageHasTakenInput = false
     }
 }
 

@@ -15,23 +15,32 @@ extension BrowserStore {
         memoryPressure = source
     }
 
-    func runMaintenance(now: Date = .now, defaults: UserDefaults = .standard) {
-        let suspendMinutes = defaults.object(forKey: DefaultsKey.suspendAfterMinutes) as? Int ?? 0
+    /// `power` is how the Mac is powered (the tests say; otherwise macOS is asked).
+    func runMaintenance(now: Date = .now, defaults: UserDefaults = .standard, power: PowerState = .current) {
+        let suspendDelay = TabSleep.delay(defaults: defaults, power: power)
         let archiveHours = defaults.object(forKey: DefaultsKey.archiveAfterHours) as? Int ?? 12
         let visibleID = selectedTab?.id
         // Time the app wasn't running doesn't count: otherwise opening Base after a weekend
         // would archive nearly every tab a minute later.
         func idleTime(_ tab: Tab) -> TimeInterval { now.timeIntervalSince(max(tab.lastActiveAt, launchedAt)) }
+        // The tab in front is in use for as long as it is in front. Its idle time starts when the
+        // user leaves it, not when they came to it: a page read for an hour isn't an hour idle the
+        // moment another tab is looked at.
+        selectedTab?.lastActiveAt = now
 
-        for tab in allTabs where tab.id != visibleID && !tab.isSuspended {
-            guard suspendMinutes > 0, idleTime(tab) > Double(suspendMinutes) * 60, !tab.isBusy else { continue }
-            tab.suspend()
+        if let suspendDelay {
+            for tab in allTabs where tab.id != visibleID && !tab.isSuspended && idleTime(tab) > suspendDelay {
+                // A tab that would lose something stays as it is, however long it has been idle.
+                guard !tab.holdsWork, !tab.isBusy else { continue }
+                tab.suspend()
+            }
         }
         // Only regular tabs are archived: favorites and pinned tabs stay until the user lets them go.
         guard archiveHours > 0 else { return }
         for space in spaces {
+            // Closing a tab throws its page away like suspending does, so the same tabs are spared.
             let stale = space.tabs.filter {
-                $0.id != space.selectedTabID && idleTime($0) > Double(archiveHours) * 3600 && !$0.isBusy
+                $0.id != space.selectedTabID && idleTime($0) > Double(archiveHours) * 3600 && !$0.holdsWork && !$0.isBusy
             }
             stale.forEach { close($0) }
         }
@@ -52,6 +61,11 @@ extension BrowserStore {
 }
 
 extension Tab {
+    /// Holding something that goes for good with the page: text the user typed into it and hasn't
+    /// sent (see "Unsent input" in Tab), the answer to a form they sent, which loading the address
+    /// again doesn't bring back, or the developer tools open on it with whatever they show.
+    var holdsWork: Bool { hasUnsentInput || hasDevTools || page?.showsFormResult == true }
+
     /// Doing something the user would notice stopping: a call, a recording, music or video with sound.
     var isBusy: Bool {
         guard let page else { return false }
@@ -71,6 +85,8 @@ enum ChromiumAudio {
 
     /// When macOS can't be asked the answer is yes: a tab is never suspended on a guess.
     static func isPlaying() -> Bool {
+        // Without Chromium (the unit tests) there is no page that could be making sound.
+        guard ChromiumRuntime.isRunning else { return false }
         // One look serves a whole pass over the tabs.
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastCheck < 1 { return lastAnswer }

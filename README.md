@@ -7,7 +7,10 @@ A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-
   [Page engine](#page-engine)
 - Spaces with isolated profiles: each profile has its own cookies, logins and site data
 - Private window (⇧⌘P): no history, nothing saved, cookies dropped when it closes
-- Idle tabs can be suspended (page discarded, history kept) to save memory
+- Idle tabs are suspended to save memory (page discarded, history kept, loaded again when selected): after an
+  hour by default, sooner on battery (a quarter of the time) and in Low Power Mode (an eighth), never in under
+  5 minutes. A tab you have typed in, one playing sound or in a call, and one with the developer tools open are
+  left alone. Settings → General changes the time or turns it off.
 - Bookmarks: ⇧⌘D to keep a page, ⌥⌘B for the list, the Bookmarks menu, and matches in the command bar
 - Setup assistant on first launch (Base → Set Up Base… to run it again)
 - Import bookmarks, history and cookies from Chrome, Arc, Dia, Brave, Edge, Firefox, Safari and others

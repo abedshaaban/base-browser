@@ -22,6 +22,16 @@ extension ChromiumTabDelegate {
         return nil
     }
 
+    // MARK: Unsent input (see "Unsent input" in Tab)
+
+    func chromiumPage(_ page: ChromiumPage, didPressKey keyCode: Int, command: Bool, inEditableField: Bool) {
+        if EditingKey.isEdit(keyCode: keyCode, command: command, inEditableField: inEditableField) { tab?.noteInput() }
+    }
+
+    func chromiumPageDidReceiveInput(_ page: ChromiumPage) {
+        tab?.noteInput()
+    }
+
     /// Whether a swipe has somewhere to go.
     func chromiumPage(_ page: ChromiumPage, canNavigateForward forward: Bool) -> Bool {
         guard let tab else { return false }
@@ -31,4 +41,30 @@ extension ChromiumTabDelegate {
     func chromiumPage(_ page: ChromiumPage, navigateForward forward: Bool) {
         if forward { tab?.goForward() } else { tab?.goBack() }
     }
+}
+
+/// Which keys, pressed in a page, count as the user editing it. The question behind it is "could
+/// this have changed what a text field or an editor holds?", and a doubtful key counts: a tab kept
+/// awake for nothing costs memory, a tab put to sleep with a draft in it costs the draft.
+enum EditingKey {
+    /// `keyCode` is Chromium's number for the key (a Windows virtual-key code).
+    static func isEdit(keyCode: Int, command: Bool, inEditableField: Bool) -> Bool {
+        // A key an input method took is on its way to becoming text, wherever Chromium thinks the keyboard is.
+        if keyCode == usedByInputMethod { return true }
+        // Outside a field a key scrolls the page or is one of the site's shortcuts.
+        guard inEditableField else { return false }
+        if passive.contains(keyCode) { return false }
+        return !command || !commandsThatLeaveTextAlone.contains(keyCode)
+    }
+
+    private static let usedByInputMethod = 0xE5
+    /// Keys that move around or do nothing by themselves: Tab, ⇧ ⌃ ⌥, Caps Lock, Esc, Page Up/Down,
+    /// End, Home, the arrows, ⌘, and F1–F24.
+    private static let passive: Set<Int> = Set([0x09, 0x10, 0x11, 0x12, 0x14, 0x1B, 0x5B, 0x5C, 0x5D] + Array(0x21...0x28) + Array(0x70...0x87))
+    /// With ⌘: select all, copy, find (F, G), the address field (L), new window, print, quit, reload,
+    /// new tab, close, the digits (tabs, zoom), + and − (zoom), [ and ] (back, forward). Paste, cut,
+    /// undo, redo, delete and anything not listed here count as edits.
+    private static let commandsThatLeaveTextAlone: Set<Int> = Set(
+        "ACFGLNPQRTW0123456789".unicodeScalars.map { Int($0.value) } + [0xBB, 0xBD, 0xDB, 0xDD]
+    )
 }

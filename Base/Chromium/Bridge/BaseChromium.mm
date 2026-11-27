@@ -309,6 +309,8 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
 - (void)browserClosed;
 - (CefRefPtr<CefClient>)client;
 - (void)mediaAccessChangedCamera:(BOOL)camera microphone:(BOOL)microphone;
+- (void)documentStartedFromHistory:(BOOL)fromHistory;
+- (void)receivedInput;
 - (void)contentWantsSize:(NSSize)size;
 // Pop-ups: Chromium makes the page itself and hands it over later (see OnBeforePopup).
 - (void)willBeAdopted;
@@ -456,6 +458,9 @@ namespace {
 const unsigned short kEscapeKey = 53;
 // What Chromium reports instead of the key itself while an input method is composing text with it.
 const int kKeyUsedByInputMethod = 0xE5;
+// Unsent input: what the helper sends when the user edits something in a page (see PageClient).
+// ChromiumHelper/main.cc has the same name.
+const char kInputMessage[] = "base.input";
 // Runs a key's menu command once Chromium is done with the key (defined with the developer tools).
 void PerformKeyCommandSoon(void (^work)(void));
 
@@ -735,6 +740,27 @@ class PageClient : public CefClient,
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
+    // Unsent input
+    // A suspended tab loads its page again when selected, so what the user typed into it and hasn't
+    // sent would be gone; a tab holding any is left alone. Whether it does is worked out where a
+    // page can't interfere:
+    //   - here, from the keys Chromium passes on while the keyboard is in an editable part of the
+    //     page (OnPreKeyEvent) and from the edit commands of Base's menus (`performEdit:`);
+    //   - in the page's process, by the helper (ChromiumHelper/main.cc), which hears of every edit
+    //     the user makes, also those made without a key: a checkbox, a file chosen, dictation, a
+    //     drop. It says so with the message below.
+    // Either is enough. Both can only say "the user did something", never "nothing to lose", so
+    // the worst a page, or a process taken over by one, can do is keep its own tab in memory.
+
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
+                                  CefRefPtr<CefFrame> frame,
+                                  CefProcessId source_process,
+                                  CefRefPtr<CefProcessMessage> message) override {
+        if (source_process != PID_RENDERER || message->GetName().ToString() != kInputMessage) return false;
+        [page_ receivedInput];
+        return true;
+    }
+
     // Display
 
     void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString &url) override {
@@ -961,6 +987,16 @@ class PageClient : public CefClient,
     // stuck in that call, unable to do the work being waited for. So: after it returns.
 
     bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser, const CefKeyEvent &event, CefEventHandle os_event, bool *is_keyboard_shortcut) override {
+        // Unsent input: every key on its way to the page is reported, whoever ends up using it.
+        if (event.type == KEYEVENT_RAWKEYDOWN && page_ != nil) {
+            id<ChromiumPageDelegate> delegate = page_.delegate;
+            if ([delegate respondsToSelector:@selector(chromiumPage:didPressKey:command:inEditableField:)]) {
+                [delegate chromiumPage:page_
+                           didPressKey:event.windows_key_code
+                               command:(event.modifiers & EVENTFLAG_COMMAND_DOWN) != 0
+                       inEditableField:event.focus_on_editable_field != 0];
+            }
+        }
         NSEvent *key = CAST_CEF_EVENT_HANDLE_TO_NSEVENT(os_event);
         if (key == nil || key.type != NSEventTypeKeyDown || event.type != KEYEVENT_RAWKEYDOWN || page_ == nil) return false;
         // A key an input method is using to compose text is not a command.
@@ -1233,6 +1269,8 @@ class PageClient : public CefClient,
     void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override {
         // Security: a new document in the tab ends what the last one was allowed.
         if (frame->IsMain()) ForgetGrantedPermissions(browser);
+        // Unsent input: a document reached with Back or Forward has its form filled in again.
+        if (frame->IsMain()) [page_ documentStartedFromHistory:(transition_type & TT_FORWARD_BACK_FLAG) != 0];
         if (frame->IsMain()) [page_.delegate chromiumPageDidStartLoad:page_];
     }
 
@@ -2191,6 +2229,8 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     // Recording from the camera / the microphone right now, as Chromium last reported it.
     BOOL _usesCamera;
     BOOL _usesMicrophone;
+    // Unsent input: the document showing was reached with Back or Forward.
+    BOOL _showsDocumentFromHistory;
     // Page actions: a search that should bring its match into view has been asked for.
     BOOL _findScrollPending;
 
@@ -2471,6 +2511,7 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     _browser = nullptr;
     _creating = NO;
     _adopting = NO;
+    _showsDocumentFromHistory = NO;
     _addressWhenCreated = nil;
     if (old && oldClient) oldClient->Close(old, _view);
     [self loadAddress:address];
@@ -2759,8 +2800,31 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
     return nil;
 }
 
+// MARK: Unsent input
+
+- (BOOL)showsDocumentFromHistory {
+    return _browser && _showsDocumentFromHistory;
+}
+
+- (void)documentStartedFromHistory:(BOOL)fromHistory {
+    _showsDocumentFromHistory = fromHistory;
+}
+
+- (BOOL)showsFormResult {
+    if (!_browser) return NO;
+    CefRefPtr<CefNavigationEntry> entry = _browser->GetHost()->GetVisibleNavigationEntry();
+    return entry && entry->HasPostData();
+}
+
+- (void)receivedInput {
+    id<ChromiumPageDelegate> delegate = self.delegate;
+    if ([delegate respondsToSelector:@selector(chromiumPageDidReceiveInput:)]) [delegate chromiumPageDidReceiveInput:self];
+}
+
 - (void)performEdit:(NSString *)command {
     if (!_browser) return;
+    // Copying and selecting leave the page as it was; every other command can change its text.
+    if (![command isEqualToString:@"copy"] && ![command isEqualToString:@"selectAll"]) [self receivedInput];
     CefRefPtr<CefFrame> frame = _browser->GetFocusedFrame();
     if (!frame) frame = _browser->GetMainFrame();
     if ([command isEqualToString:@"undo"]) frame->Undo();
@@ -2774,6 +2838,7 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
 }
 
 - (void)replaceMisspellingWith:(NSString *)word {
+    if (_browser) [self receivedInput];
     if (_browser) _browser->GetHost()->ReplaceMisspelling(ToCefString(word));
 }
 

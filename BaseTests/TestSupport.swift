@@ -37,6 +37,15 @@ enum TestSupport {
         return tab
     }
 
+    /// Gives a tab a page, as selecting it does in the running app. Chromium doesn't run under
+    /// tests, so the page never loads anything; the tab simply counts as awake.
+    @discardableResult
+    static func wake(_ tab: Tab) -> ChromiumPage {
+        let page = ChromiumPage(profilePath: nil)
+        tab.attach(page)
+        return page
+    }
+
     /// A private defaults domain so tests don't depend on (or change) the user's settings.
     static func makeDefaults() throws -> UserDefaults {
         try #require(UserDefaults(suiteName: "BaseTests-\(UUID().uuidString)"))

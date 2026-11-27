@@ -233,6 +233,21 @@ NS_ASSUME_NONNULL_BEGIN
 /// alert, confirm, prompt or "leave this page?" questions still on screen must go. Called from
 /// inside Chromium: note which ones now, take them down (which answers them) once it has returned.
 - (void)chromiumPageDidResetDialogs:(ChromiumPage *)page;
+
+// MARK: Unsent input
+// What a page holds that would be lost if it were thrown away and loaded again (a suspended tab).
+// Both are called from inside Chromium's own work: note it, do nothing else.
+@optional
+/// A key went down in the page, before the page saw it. `keyCode` is Chromium's number for the key
+/// (the Windows virtual-key code: 0x41 for A, 0x08 for ⌫, 0xE5 for a key an input method took).
+/// `inEditableField` is Chromium's own word that the keyboard is in a text field or an editable
+/// part of the page; a page can't make it say no while the user types into one.
+- (void)chromiumPage:(ChromiumPage *)page didPressKey:(NSInteger)keyCode command:(BOOL)command inEditableField:(BOOL)inEditableField;
+/// The user changed what the page holds some other way: an edit from a menu (Paste, Cut, Undo…),
+/// or one the page's own process saw happen (text entered or deleted by any means, a checkbox or
+/// menu changed, a file chosen, something pasted or dropped). Only the user's own actions count;
+/// what a script does to the page is not reported.
+- (void)chromiumPageDidReceiveInput:(ChromiumPage *)page;
 @end
 
 /// One web page: a view to put in a window, and the controls for what it shows.
@@ -271,6 +286,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Starts over at an address with an empty back/forward list, in the same view. Used to step into
 /// history from before the page existed, which Chromium can't be told about.
 - (void)restartWithAddress:(NSString *)address;
+/// True when the document showing was reached with Back or Forward, where Chromium brings back
+/// what was typed into its form fields. As of the last `chromiumPageDidStartLoad:`.
+@property (nonatomic, readonly) BOOL showsDocumentFromHistory;
+/// True when the page showing is the answer to a form that was sent (an HTTP POST): a receipt, a
+/// search result, a report. Loading its address again would not bring it back.
+@property (nonatomic, readonly) BOOL showsFormResult;
 
 /// Searches the page. `isNext` continues the same search; otherwise it starts over.
 - (void)findText:(NSString *)text forward:(BOOL)forward matchCase:(BOOL)matchCase isNext:(BOOL)isNext;

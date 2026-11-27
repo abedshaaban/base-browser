@@ -69,6 +69,7 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
         // Chromium calls this once the new document has been committed.
         guard let tab else { return }
         hasShownPage = true
+        tab.documentArrived(fromHistory: page.showsDocumentFromHistory)
         // A document other than Chromium's page for the failure: the error is over. (An http site
         // that has no working https fails at its https address first, then arrives over http.)
         if failedAddress == nil || page.address != failedAddress { tab.loadError = nil }
