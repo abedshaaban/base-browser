@@ -14,6 +14,7 @@ struct SpaceMenuItems: View {
         if inList {
             Button("Rename Space") { state.renamingSpaceID = space.id }
             Button("Change Icon…") { state.changingIconSpaceID = space.id }
+            Button("Change Color…") { state.changingColorSpaceID = space.id }
         }
         Button("Edit Space…") { store.presentSpaceEditor(.edit(space.id)) }
         if inList {

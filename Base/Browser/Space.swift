@@ -11,6 +11,8 @@ final class Space: Identifiable {
     var name: String
     var icon: String
     var colorHex: String
+    /// How strongly `colorHex` tints the window: a multiple of the usual tint (`SpaceTint`).
+    var tintIntensity: Double
     var profileID: UUID
     /// The tabs and folders pinned to the space, listed as rows between its name and "New Tab".
     /// They are never archived, and their × puts the page away instead of closing them.
@@ -26,6 +28,7 @@ final class Space: Identifiable {
         name: String,
         icon: String = "circle.fill",
         colorHex: String = SpacePalette.colors[0],
+        tintIntensity: Double = SpaceTint.standard,
         profileID: UUID,
         pinnedItems: [PinnedItem] = [],
         isPinnedListCollapsed: Bool = false,
@@ -36,6 +39,7 @@ final class Space: Identifiable {
         self.name = name
         self.icon = icon
         self.colorHex = colorHex
+        self.tintIntensity = SpaceTint.clamped(tintIntensity)
         self.profileID = profileID
         self.pinnedItems = pinnedItems
         self.isPinnedListCollapsed = isPinnedListCollapsed
@@ -62,7 +66,8 @@ final class Space: Identifiable {
             id: id, name: name, icon: icon, colorHex: colorHex, profileID: profileID,
             tabs: tabs.map { $0.record(in: profileID) }, selectedTabID: selectedTabID,
             pinnedItems: pinnedItems.map { $0.record(in: profileID) },
-            isPinnedListCollapsed: isPinnedListCollapsed ? true : nil
+            isPinnedListCollapsed: isPinnedListCollapsed ? true : nil,
+            tintIntensity: tintIntensity == SpaceTint.standard ? nil : tintIntensity
         )
     }
 }

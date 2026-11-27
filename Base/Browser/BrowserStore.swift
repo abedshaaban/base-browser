@@ -138,11 +138,15 @@ final class BrowserStore {
     // MARK: Spaces
 
     @discardableResult
-    func addSpace(name: String, icon: String = "circle.fill", colorHex: String? = nil, profileID: UUID? = nil) -> Space {
+    func addSpace(
+        name: String, icon: String = "circle.fill", colorHex: String? = nil,
+        tintIntensity: Double = SpaceTint.standard, profileID: UUID? = nil
+    ) -> Space {
         let space = Space(
             name: name,
             icon: icon,
             colorHex: colorHex ?? SpacePalette.colors[spaces.count % SpacePalette.colors.count],
+            tintIntensity: tintIntensity,
             profileID: profileID ?? activeSpace.profileID
         )
         spaces.append(space)

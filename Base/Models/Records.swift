@@ -112,6 +112,9 @@ nonisolated struct SpaceRecord: Codable, Hashable, Sendable {
     /// Whether the pinned list is folded away under the space's name. Absent in files saved before it
     /// could be; read as open.
     var isPinnedListCollapsed: Bool?
+    /// How strongly the space's color tints the window (`SpaceTint`). Absent when it is the usual
+    /// strength, and in files saved before it could be changed.
+    var tintIntensity: Double?
 }
 
 /// One entry of a space's pinned list: a tab, or a folder of more entries.

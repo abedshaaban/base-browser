@@ -76,6 +76,12 @@ struct SpaceHeader: View {
         .popover(isPresented: isChangingIcon, arrowEdge: .trailing) {
             SpaceIconPopover(space: space)
         }
+        // On a view of its own: one view showing two pop-overs is unreliable.
+        .background {
+            Color.clear.popover(isPresented: isChangingColor, arrowEdge: .trailing) {
+                SpaceColorPopover(space: space)
+            }
+        }
     }
 
     /// Like a folder row: every click folds or opens at once, rather than waiting to see whether a
@@ -104,6 +110,10 @@ struct SpaceHeader: View {
 
     private var isChangingIcon: Binding<Bool> {
         Binding(get: { state.changingIconSpaceID == space.id }, set: { if !$0 { state.changingIconSpaceID = nil } })
+    }
+
+    private var isChangingColor: Binding<Bool> {
+        Binding(get: { state.changingColorSpaceID == space.id }, set: { if !$0 { state.changingColorSpaceID = nil } })
     }
 }
 
@@ -148,6 +158,22 @@ private struct SpaceIconPopover: View {
         }
         .padding(14)
         .frame(width: 320)
+    }
+}
+
+/// Change Color…: the space's color picker, by its name. The window takes each change at once.
+private struct SpaceColorPopover: View {
+    let space: Space
+    @Environment(BrowserStore.self) private var store
+
+    var body: some View {
+        SpaceColorPicker(
+            colorHex: Binding(get: { space.colorHex }, set: { hex in store.updateSpace(space) { $0.colorHex = hex } }),
+            intensity: Binding(get: { space.tintIntensity }, set: { value in store.updateSpace(space) { $0.tintIntensity = value } }),
+            alwaysShowsCustom: true
+        )
+        .padding(14)
+        .frame(width: 300)
     }
 }
 

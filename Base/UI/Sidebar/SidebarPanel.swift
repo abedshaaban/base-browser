@@ -19,6 +19,8 @@ final class SidebarState {
     var renamingSpaceID: UUID?
     /// Space whose header has the icon picker open (Change Icon…).
     var changingIconSpaceID: UUID?
+    /// Space whose header has the color picker open (Change Color…).
+    var changingColorSpaceID: UUID?
 }
 
 /// The sidebar contents: window controls, address field, the paged tab lists and the space switcher.

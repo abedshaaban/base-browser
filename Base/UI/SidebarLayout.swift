@@ -5,6 +5,8 @@ import SwiftUI
 /// When the sidebar is hidden (⌘S), hovering the window's left edge reveals it as a floating panel.
 struct SidebarLayout: View {
     @Environment(BrowserStore.self) private var store
+    /// The system's appearance. The sidebar may take the other one (see `SpaceTint.look`).
+    @Environment(\.colorScheme) private var systemScheme
     @AppStorage(DefaultsKey.sidebarWidth) private var storedWidth: Double = SidebarLayout.defaultWidth
     /// Here rather than in the panel: a held tab is drawn above the page too, which the panel's clip would cut off.
     @State private var sidebarState = SidebarState()
@@ -30,6 +32,9 @@ struct SidebarLayout: View {
     var body: some View {
         let mode = mode
         let isFloating = mode == .floating
+        let space = store.activeSpace
+        let look = SpaceTint.look(colorHex: space.colorHex, intensity: space.tintIntensity, systemIsDark: systemScheme == .dark)
+        let sidebarScheme: ColorScheme = look.isDark ? .dark : .light
         ZStack(alignment: .leading) {
             ContentArea()
                 .background(RoundedRectangle(cornerRadius: 8).fill(.background).shadow(color: .black.opacity(0.18), radius: 2, y: 1))
@@ -39,9 +44,10 @@ struct SidebarLayout: View {
                 .zIndex(1)
 
             SidebarPanel(isFloating: isFloating)
+                .environment(\.colorScheme, sidebarScheme)
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
-                .background { if isFloating { SpaceTintBackground() } }
+                .background { if isFloating { SpaceTintBackground(look: look) } }
                 .clipShape(RoundedRectangle(cornerRadius: isFloating ? 12 : 0))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(isFloating ? 0.1 : 0)))
                 .shadow(color: .black.opacity(isFloating ? 0.25 : 0), radius: 18, x: 4)
@@ -65,12 +71,13 @@ struct SidebarLayout: View {
             }
 
             SidebarDragOverlay()
+                .environment(\.colorScheme, sidebarScheme)
                 .zIndex(4)
         }
         .coordinateSpace(.named(SidebarDrag.coordinateSpace))
         .background { SidebarDragMonitor(state: sidebarState, store: store) }
         .environment(sidebarState)
-        .background { SpaceTintBackground() }
+        .background { SpaceTintBackground(look: look) }
         .background(TrafficLightsVisibility(isVisible: mode != .hidden))
         .onChange(of: store.isSidebarVisible) { isPeeking = false }
     }
@@ -92,24 +99,30 @@ struct SidebarLayout: View {
     }
 }
 
-/// Window background: translucent sidebar material tinted with the active space color.
+/// Window background: translucent sidebar material tinted with the active space color, as strongly
+/// and in the appearance `look` says.
 struct SpaceTintBackground: View {
+    let look: SpaceTint.Look
     @Environment(BrowserStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let color = Color(hex: store.activeSpace.colorHex)
-        let strength = colorScheme == .dark ? 0.22 : 0.3
+        let space = store.activeSpace
+        let color = Color(hex: space.colorHex)
+        // Fading a little towards the bottom, unless the color covers the material.
+        let fade = 0.7 + 0.3 * look.opacity
         LinearGradient(
-            colors: [color.opacity(strength), color.opacity(strength * 0.7)],
+            colors: [color.opacity(look.opacity), color.opacity(look.opacity * fade)],
             startPoint: .top, endPoint: .bottom
         )
-        .animation(.easeInOut(duration: 0.35), value: store.activeSpace.colorHex)
-        .background(VisualEffectBackground())
+        .animation(.easeInOut(duration: 0.35), value: space.colorHex)
+        .animation(.easeInOut(duration: 0.2), value: look)
+        .background(VisualEffectBackground(isDark: look.isDark))
     }
 }
 
 private struct VisualEffectBackground: NSViewRepresentable {
+    let isDark: Bool
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .sidebar
@@ -118,7 +131,10 @@ private struct VisualEffectBackground: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        if view.appearance?.name != appearance?.name { view.appearance = appearance }
+    }
 }
 
 /// Drag handle on the sidebar's trailing edge; width is persisted via `@AppStorage`.

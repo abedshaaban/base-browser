@@ -44,6 +44,7 @@ private struct SpaceDraft {
     var name: String
     var icon: String
     var colorHex: String
+    var tintIntensity: Double
     var profileID: UUID
 }
 
@@ -63,13 +64,17 @@ private struct SpaceEditorCard: View {
         self.request = request
         self.store = store
         if case .edit(let id) = request, let space = store.spaces.first(where: { $0.id == id }) {
-            _draft = State(initialValue: SpaceDraft(name: space.name, icon: space.icon, colorHex: space.colorHex, profileID: space.profileID))
+            _draft = State(initialValue: SpaceDraft(
+                name: space.name, icon: space.icon, colorHex: space.colorHex,
+                tintIntensity: space.tintIntensity, profileID: space.profileID
+            ))
         } else {
             let usedIcons = Set(store.spaces.map(\.icon))
             _draft = State(initialValue: SpaceDraft(
                 name: "",
                 icon: SpaceIconPicker.symbols.first { !usedIcons.contains($0) } ?? "circle.fill",
                 colorHex: SpacePalette.colors[store.spaces.count % SpacePalette.colors.count],
+                tintIntensity: SpaceTint.standard,
                 profileID: store.activeSpace.profileID
             ))
         }
@@ -130,29 +135,7 @@ private struct SpaceEditorCard: View {
     }
 
     private var colorRow: some View {
-        HStack(spacing: 0) {
-            ForEach(SpacePalette.colors, id: \.self) { hex in
-                let isSelected = draft.colorHex == hex
-                Button { draft.colorHex = hex } label: {
-                    Circle()
-                        .fill(Color(hex: hex))
-                        .frame(width: 24, height: 24)
-                        .overlay {
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .heavy))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                        .padding(3)
-                        .overlay(Circle().strokeBorder(Color(hex: hex).opacity(isSelected ? 0.6 : 0), lineWidth: 2))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .animation(.snappy(duration: 0.2), value: draft.colorHex)
+        SpaceColorPicker(colorHex: $draft.colorHex, intensity: $draft.tintIntensity)
     }
 
     private var iconGrid: some View {
@@ -230,13 +213,17 @@ private struct SpaceEditorCard: View {
         let name = draft.name.trimmingCharacters(in: .whitespaces)
         switch request {
         case .create:
-            store.addSpace(name: name.isEmpty ? placeholderName : name, icon: draft.icon, colorHex: draft.colorHex, profileID: draft.profileID)
+            store.addSpace(
+                name: name.isEmpty ? placeholderName : name, icon: draft.icon, colorHex: draft.colorHex,
+                tintIntensity: draft.tintIntensity, profileID: draft.profileID
+            )
         case .edit(let id):
             guard let space = store.spaces.first(where: { $0.id == id }) else { break }
             store.updateSpace(space) {
                 if !name.isEmpty { $0.name = name }
                 $0.icon = draft.icon
                 $0.colorHex = draft.colorHex
+                $0.tintIntensity = draft.tintIntensity
             }
             if space.profileID != draft.profileID { store.setProfile(draft.profileID, for: space) }
         }

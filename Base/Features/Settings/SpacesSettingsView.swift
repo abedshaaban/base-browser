@@ -41,6 +41,7 @@ private struct SpaceSettingsRow: View {
     @Environment(BrowserStore.self) private var store
     @Bindable var space: Space
     let onDelete: () -> Void
+    @State private var isPickingColor = false
 
     static let icons = [
         "circle.fill", "person.fill", "briefcase.fill", "house.fill", "star.fill", "heart.fill",
@@ -51,20 +52,21 @@ private struct SpaceSettingsRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Menu {
-                ForEach(SpacePalette.colors, id: \.self) { hex in
-                    Button { update { space.colorHex = hex } } label: {
-                        Label(hex, systemImage: hex == space.colorHex ? "checkmark.circle.fill" : "circle.fill")
-                    }
-                }
-            } label: {
+            Button { isPickingColor = true } label: {
                 Circle().fill(Color(hex: space.colorHex)).frame(width: 16, height: 16)
             }
-            .menuStyle(.button)
             .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .pointerStyle(.link)
             .help("Color")
+            .popover(isPresented: $isPickingColor, arrowEdge: .bottom) {
+                SpaceColorPicker(
+                    colorHex: Binding(get: { space.colorHex }, set: { hex in update { space.colorHex = hex } }),
+                    intensity: Binding(get: { space.tintIntensity }, set: { value in update { space.tintIntensity = value } }),
+                    alwaysShowsCustom: true
+                )
+                .padding(14)
+                .frame(width: 300)
+            }
 
             Menu {
                 ForEach(Self.icons, id: \.self) { icon in
