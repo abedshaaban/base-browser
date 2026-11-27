@@ -40,6 +40,8 @@ struct ExtensionsSettingsView: View {
                 Button("Add from Chrome Web Store", action: addFromWebStore)
                     .disabled(webStoreInput.isEmpty)
             }
+            // One install at a time: what is typed meanwhile would be cleared and never installed.
+            .disabled(host.isInstalling)
             HStack {
                 Button("Add from File or Folder…") { host.chooseFileOrFolderToInstall() }
                 Spacer()

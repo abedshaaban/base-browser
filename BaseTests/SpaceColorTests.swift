@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Base
 
@@ -108,5 +109,52 @@ struct SpaceColorTests {
         #expect(SpaceTint.look(colorHex: "#7C5CFF", intensity: 0, systemIsDark: false).opacity == 0)
         #expect(SpaceTint.look(colorHex: "#7C5CFF", intensity: 1, systemIsDark: false).opacity == SpaceTint.usualOpacity.light)
         #expect(SpaceTint.look(colorHex: "#7C5CFF", intensity: 1, systemIsDark: true).opacity == SpaceTint.usualOpacity.dark)
+    }
+
+    @Test func iconsOnAPaleColorAreDark() {
+        for hex in ["#7C5CFF", "#3A86FF", "#FF4FA3", "#101828"] {
+            #expect(Color.onSpaceColor(hex) == .white, "\(hex)")
+        }
+        for hex in SpacePalette.pastels + ["#FFFFFF"] {
+            #expect(Color.onSpaceColor(hex) != .white, "\(hex)")
+        }
+    }
+
+    @Test func aColorCoveringTheSidebarIsNotUsedForAccents() {
+        // The usual light wash: the space's color still marks its icon and the loading bar.
+        let usual = SpaceTint.look(colorHex: "#7C5CFF", intensity: SpaceTint.standard, systemIsDark: false)
+        #expect(usual.showsAccent("#7C5CFF"))
+        // A themed sidebar, the color stronger than usual: everything is in the text color.
+        #expect(!SpaceTint.look(colorHex: "#03BCFF", intensity: 1.2, systemIsDark: true).showsAccent("#03BCFF"))
+        // Covered with it, the color is the sidebar's own: the text color marks them instead.
+        let covered = SpaceTint.look(colorHex: "#1E8FB0", intensity: 2, systemIsDark: true)
+        #expect(!covered.showsAccent("#1E8FB0"))
+        // Pale amber on a light sidebar can't be seen either.
+        #expect(!SpaceTint.look(colorHex: "#FFE7B8", intensity: SpaceTint.standard, systemIsDark: false).showsAccent("#FFE7B8"))
+    }
+
+    @Test func aSpaceCanAskForALightOrDarkSidebar() {
+        // A deep color, at the usual tint, in a light system: Dark makes the sidebar dark.
+        #expect(SpaceTint.look(colorHex: "#3B2A8C", intensity: 1, systemIsDark: false, appearance: .dark).isDark)
+        #expect(!SpaceTint.look(colorHex: "#D9D0FF", intensity: 1, systemIsDark: true, appearance: .light).isDark)
+        // Asked for, but unreadable on the color: the other one, as in Auto.
+        #expect(!SpaceTint.look(colorHex: "#FFE7B8", intensity: 2, systemIsDark: false, appearance: .dark).isDark)
+    }
+
+    @Test func lightAndDarkMakeAColorPaleOrDeep() throws {
+        let violet = try #require(SpaceColor(hex: "#7C5CFF"))
+        #expect(SpaceAppearance.auto.adapted(violet) == violet)
+        let pale = SpaceAppearance.light.adapted(violet)
+        #expect(abs(pale.lightness - 0.84) < 0.001 && abs(pale.hue - violet.hue) < 0.001)
+        #expect(abs(SpaceAppearance.dark.adapted(violet).lightness - 0.3) < 0.001)
+        // Greys among the swatches stay as they are.
+        #expect(SpaceColorPicker.swatch("#1A1918", in: .light).hex == "#1A1918")
+        #expect(SpaceColorPicker.swatch("#7C5CFF", in: .light) == pale)
+    }
+
+    @Test func oddValuesInAThemeAreKeptInRange() {
+        #expect(SpaceTheme.clampedGrain(3) == 1)
+        #expect(SpaceTheme.clampedGrain(-1) == 0)
+        #expect(SpaceTheme.clampedGrain(.nan) == 0)
     }
 }

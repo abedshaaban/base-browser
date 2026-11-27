@@ -9,6 +9,7 @@ struct SpaceHeader: View {
     let space: Space
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
+    @Environment(\.sidebarLook) private var look
     @State private var isHovered = false
     @State private var draftName = ""
     @FocusState private var isNameFocused: Bool
@@ -24,7 +25,7 @@ struct SpaceHeader: View {
                 ZStack {
                     SpaceIconView(icon: space.icon)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(hex: space.colorHex))
+                        .foregroundStyle(look.showsAccent(space.colorHex) ? AnyShapeStyle(Color(hex: space.colorHex)) : AnyShapeStyle(.primary))
                         .opacity(showsChevron ? 0 : 1)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
@@ -75,11 +76,13 @@ struct SpaceHeader: View {
         .onHover { isHovered = $0 }
         .popover(isPresented: isChangingIcon, arrowEdge: .trailing) {
             SpaceIconPopover(space: space)
+                .systemAppearance()
         }
         // On a view of its own: one view showing two pop-overs is unreliable.
         .background {
             Color.clear.popover(isPresented: isChangingColor, arrowEdge: .trailing) {
                 SpaceColorPopover(space: space)
+                    .systemAppearance()
             }
         }
     }
@@ -167,13 +170,9 @@ private struct SpaceColorPopover: View {
     @Environment(BrowserStore.self) private var store
 
     var body: some View {
-        SpaceColorPicker(
-            colorHex: Binding(get: { space.colorHex }, set: { hex in store.updateSpace(space) { $0.colorHex = hex } }),
-            intensity: Binding(get: { space.tintIntensity }, set: { value in store.updateSpace(space) { $0.tintIntensity = value } }),
-            alwaysShowsCustom: true
-        )
-        .padding(14)
-        .frame(width: 300)
+        SpaceColorPicker(theme: Binding(get: { space.theme }, set: { theme in store.updateSpace(space) { $0.theme = theme } }))
+        .padding(16)
+        .frame(width: 320)
     }
 }
 

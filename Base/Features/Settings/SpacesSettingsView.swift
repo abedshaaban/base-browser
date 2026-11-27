@@ -42,13 +42,10 @@ private struct SpaceSettingsRow: View {
     @Bindable var space: Space
     let onDelete: () -> Void
     @State private var isPickingColor = false
-
-    static let icons = [
-        "circle.fill", "person.fill", "briefcase.fill", "house.fill", "star.fill", "heart.fill",
-        "book.fill", "graduationcap.fill", "hammer.fill", "paintbrush.fill", "gamecontroller.fill",
-        "music.note", "film.fill", "cart.fill", "airplane", "leaf.fill", "flame.fill", "bolt.fill",
-        "globe", "terminal.fill", "chart.bar.fill", "camera.fill", "moon.fill", "sun.max.fill",
-    ]
+    @State private var isPickingIcon = false
+    /// The name as typed: saved as it changes, but never blank (see `commitName`).
+    @State private var name = ""
+    @FocusState private var isNameFocused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -59,33 +56,35 @@ private struct SpaceSettingsRow: View {
             .pointerStyle(.link)
             .help("Color")
             .popover(isPresented: $isPickingColor, arrowEdge: .bottom) {
-                SpaceColorPicker(
-                    colorHex: Binding(get: { space.colorHex }, set: { hex in update { space.colorHex = hex } }),
-                    intensity: Binding(get: { space.tintIntensity }, set: { value in update { space.tintIntensity = value } }),
-                    alwaysShowsCustom: true
-                )
-                .padding(14)
-                .frame(width: 300)
+                SpaceColorPicker(theme: Binding(get: { space.theme }, set: { theme in update { space.theme = theme } }))
+                .padding(16)
+                .frame(width: 320)
             }
 
-            Menu {
-                ForEach(Self.icons, id: \.self) { icon in
-                    Button { update { space.icon = icon } } label: { Label(icon, systemImage: icon) }
-                }
-            } label: {
+            Button { isPickingIcon = true } label: {
                 SpaceIconView(icon: space.icon)
                     .foregroundStyle(Color(hex: space.colorHex))
                     .frame(width: 20)
             }
-            .menuStyle(.button)
             .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .help("Icon")
+            .popover(isPresented: $isPickingIcon, arrowEdge: .bottom) {
+                SpaceIconPicker(
+                    icon: Binding(get: { space.icon }, set: { icon in update { space.icon = icon } }),
+                    color: Color(hex: space.colorHex)
+                ) { isPickingIcon = false }
+                .padding(14)
+                .frame(width: 320)
+            }
 
-            TextField("Name", text: $space.name)
+            TextField("Name", text: $name)
                 .textFieldStyle(.plain)
-                .onChange(of: space.name) { store.scheduleSave() }
+                .focused($isNameFocused)
+                .onAppear { name = space.name }
+                .onChange(of: space.name) { _, new in if new != name, !isNameFocused { name = new } }
+                .onChange(of: name) { _, new in store.renameSpace(space, to: new) }
+                .onChange(of: isNameFocused) { _, focused in if !focused { commitName() } }
+                .onSubmit(commitName)
 
             Picker("Profile", selection: Binding(
                 get: { space.profileID },
@@ -103,6 +102,11 @@ private struct SpaceSettingsRow: View {
                 .help("Delete Space")
         }
         .padding(.vertical, 2)
+    }
+
+    /// Left blank, the field shows the name the space kept.
+    private func commitName() {
+        name = space.name
     }
 
     private func update(_ change: () -> Void) {

@@ -159,9 +159,10 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
     /// downloads of the same name started together would otherwise both be given the first name,
     /// since neither file exists yet, and the second would replace the first.
     private func freeDestination(for suggestedFilename: String) -> URL {
-        let taken = Set(activeItems.map { $0.destination.standardizedFileURL.path() })
+        // Compared ignoring case, as the Mac's disks do: "Report.pdf" and "report.pdf" are one file.
+        let taken = Set(activeItems.map { $0.destination.standardizedFileURL.path().lowercased() })
         return Self.uniqueDestination(for: suggestedFilename, in: URL.downloadsDirectory) { candidate in
-            taken.contains(candidate.standardizedFileURL.path()) || FileManager.default.fileExists(atPath: candidate.path())
+            taken.contains(candidate.standardizedFileURL.path().lowercased()) || FileManager.default.fileExists(atPath: candidate.path())
         }
     }
 

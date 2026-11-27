@@ -117,11 +117,10 @@ final class BookmarkStore {
     @discardableResult
     func importFolder(named name: String, children: [Bookmark]) -> Int {
         let folder = Bookmark.folder(name, Bookmark.cleaned(children))
+        // Nothing came in: an earlier import's folder stays as it is, with whatever the user has
+        // since added to it, rather than being replaced by nothing.
+        guard !folder.children.isEmpty else { return 0 }
         let others = roots.filter { !($0.isFolder && $0.title == name) }
-        guard !folder.children.isEmpty else {
-            setRoots(others)
-            return 0
-        }
         setRoots(others + [folder])
         return folder.pageCount
     }

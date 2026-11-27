@@ -12,6 +12,7 @@ struct SidebarLayout: View {
     @State private var sidebarState = SidebarState()
     @State private var isPeeking = false
     @State private var hidePeekTask: Task<Void, Never>?
+    @State private var isPointerOverPeek = false
 
     /// The narrowest still fits the top row's shortest form (traffic lights, downloads and the menu
     /// that holds the rest) without squeezing the buttons.
@@ -33,7 +34,9 @@ struct SidebarLayout: View {
         let mode = mode
         let isFloating = mode == .floating
         let space = store.activeSpace
-        let look = SpaceTint.look(colorHex: space.colorHex, intensity: space.tintIntensity, systemIsDark: systemScheme == .dark)
+        let look = SpaceTint.look(
+            colorHex: space.colorHex, intensity: space.tintIntensity, systemIsDark: systemScheme == .dark, appearance: space.appearance
+        )
         let sidebarScheme: ColorScheme = look.isDark ? .dark : .light
         ZStack(alignment: .leading) {
             ContentArea()
@@ -45,6 +48,9 @@ struct SidebarLayout: View {
 
             SidebarPanel(isFloating: isFloating)
                 .environment(\.colorScheme, sidebarScheme)
+                .environment(\.systemColorScheme, systemScheme)
+                .environment(\.sidebarLook, look)
+                .sidebarInk(isDark: look.isDark)
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
                 .background { if isFloating { SpaceTintBackground(look: look) } }
@@ -72,6 +78,8 @@ struct SidebarLayout: View {
 
             SidebarDragOverlay()
                 .environment(\.colorScheme, sidebarScheme)
+                .environment(\.sidebarLook, look)
+                .sidebarInk(isDark: look.isDark)
                 .zIndex(4)
         }
         .coordinateSpace(.named(SidebarDrag.coordinateSpace))
@@ -80,11 +88,17 @@ struct SidebarLayout: View {
         .background { SpaceTintBackground(look: look) }
         .background(TrafficLightsVisibility(isVisible: mode != .hidden))
         .onChange(of: store.isSidebarVisible) { isPeeking = false }
+        .onChange(of: sidebarState.isBusy) { _, busy in
+            // The picker or question closed with the pointer elsewhere: the sidebar goes too.
+            if !busy, isPeeking, !isPointerOverPeek { updatePeek(false) }
+        }
     }
 
     private func updatePeek(_ hovering: Bool) {
-        // A tab carried out over the page from the peeking sidebar shouldn't take the sidebar away with it.
-        if !hovering, sidebarState.drag.isActive { return }
+        isPointerOverPeek = hovering
+        // A tab carried out over the page from the peeking sidebar shouldn't take the sidebar away
+        // with it, nor should moving to a picker it opened (its own window, over the page).
+        if !hovering, sidebarState.drag.isActive || sidebarState.isBusy { return }
         hidePeekTask?.cancel()
         if hovering {
             withAnimation(.sidebar) { isPeeking = true }
@@ -96,6 +110,46 @@ struct SidebarLayout: View {
                 withAnimation(.sidebar) { isPeeking = false }
             }
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// The system's appearance, inside the sidebar, which may have taken the other one for its
+    /// space's color (`SpaceTint.look`). Pop-overs from the sidebar are drawn by the system in its
+    /// appearance, so their contents use this one: see `systemAppearance()`.
+    @Entry var systemColorScheme: ColorScheme = .light
+    /// What the sidebar looks like with the active space's color, for its accents (`showsAccent`).
+    @Entry var sidebarLook = SpaceTint.Look(opacity: 0, isDark: false, background: 1)
+}
+
+extension View {
+    /// For a pop-over's contents shown from the sidebar: the system's appearance, as the pop-over
+    /// itself has, rather than the sidebar's.
+    func systemAppearance() -> some View {
+        modifier(SystemAppearance())
+    }
+
+    /// The sidebar's text: near-solid white or black over the space's color, as in Arc, rather
+    /// than the system's grey label colors, which wash out on a strong color. `.primary`,
+    /// `.secondary` and `.tertiary` inside take these.
+    func sidebarInk(isDark: Bool) -> some View {
+        let ink: Color = isDark ? .white : .black
+        return foregroundStyle(
+            ink.opacity(isDark ? 0.95 : 0.86),
+            ink.opacity(isDark ? 0.72 : 0.6),
+            ink.opacity(isDark ? 0.5 : 0.4)
+        )
+    }
+}
+
+private struct SystemAppearance: ViewModifier {
+    @Environment(\.systemColorScheme) private var systemScheme
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, systemScheme)
+            // The system's label colors again, not the sidebar's ink.
+            .foregroundStyle(Color.primary, Color.secondary, Color.primary.opacity(0.3))
     }
 }
 
@@ -114,8 +168,10 @@ struct SpaceTintBackground: View {
             colors: [color.opacity(look.opacity), color.opacity(look.opacity * fade)],
             startPoint: .top, endPoint: .bottom
         )
+        .overlay { GrainTexture(amount: space.grain) }
         .animation(.easeInOut(duration: 0.35), value: space.colorHex)
         .animation(.easeInOut(duration: 0.2), value: look)
+        .animation(.easeInOut(duration: 0.2), value: space.grain)
         .background(VisualEffectBackground(isDark: look.isDark))
     }
 }
@@ -150,7 +206,7 @@ private struct SidebarResizeHandle: View {
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
-                        let start = startWidth ?? width
+                        let start = startWidth ?? width.clamped(to: SidebarLayout.widthRange)
                         startWidth = start
                         width = (start + value.translation.width).clamped(to: SidebarLayout.widthRange)
                     }
@@ -177,7 +233,7 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
     }
 
     final class WindowObservingView: NSView {
-        var isTrafficLightsVisible = true { didSet { apply() } }
+        var isTrafficLightsVisible = true { didSet { if isTrafficLightsVisible != oldValue { apply() } } }
         /// From the window's top edge to the middle of the buttons. macOS puts them at 16.
         static let lightsMiddle: CGFloat = 21
         private var observers: [NSObjectProtocol] = []

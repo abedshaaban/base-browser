@@ -140,13 +140,16 @@ final class BrowserStore {
     @discardableResult
     func addSpace(
         name: String, icon: String = "circle.fill", colorHex: String? = nil,
-        tintIntensity: Double = SpaceTint.standard, profileID: UUID? = nil
+        tintIntensity: Double = SpaceTint.standard, appearance: SpaceAppearance = .auto, grain: Double = 0,
+        profileID: UUID? = nil
     ) -> Space {
         let space = Space(
             name: name,
             icon: icon,
             colorHex: colorHex ?? SpacePalette.colors[spaces.count % SpacePalette.colors.count],
             tintIntensity: tintIntensity,
+            appearance: appearance,
+            grain: grain,
             profileID: profileID ?? activeSpace.profileID
         )
         spaces.append(space)
@@ -160,7 +163,7 @@ final class BrowserStore {
         // Closed like any other tabs, so they can be reopened. The favorites aren't the space's, and stay.
         space.allTabs.reversed().forEach { close($0) }
         spaces.removeAll { $0.id == space.id }
-        if activeSpaceID == space.id { activeSpaceID = spaces[0].id }
+        if activeSpaceID == space.id { selectSpace(spaces[0]) }
         scheduleSave()
     }
 
@@ -236,7 +239,8 @@ final class BrowserStore {
     /// `remember: false` skips the reopen list, for tabs that never showed a page.
     func close(_ tab: Tab, remember: Bool = true) {
         guard isFavorite(tab) || space(containing: tab) != nil else { return }
-        if remember { rememberClosed(tab.record) }
+        // With its profile, whatever space it was in, so it reopens signed in as it was.
+        if remember { rememberClosed(tab.record(in: nil)) }
 
         // A favorite can be showing in every space; any other tab only in its own. Each moves on
         // to the tab that took its place in the list.
@@ -294,9 +298,14 @@ final class BrowserStore {
     func reopen(_ record: TabRecord) {
         guard let index = recentlyClosed.firstIndex(where: { $0.id == record.id }) else { return }
         recentlyClosed.remove(at: index)
-        let tab = Tab(profileID: activeSpace.profileID, url: record.url, title: record.title, history: record.history)
+        // Back in a space with its own profile, so it keeps its sign-ins: this one if it has it,
+        // otherwise the first that does. A profile since removed: the space showing.
+        let profileID = record.profileID.flatMap { id in profiles.contains { $0.id == id } ? id : nil }
+        let space = profileID.flatMap { id in activeSpace.profileID == id ? activeSpace : spaces.first { $0.profileID == id } } ?? activeSpace
+        let tab = Tab(profileID: space.profileID, url: record.url, title: record.title, history: record.history)
         tab.owner = self
-        activeSpace.tabs.insert(tab, at: 0)
+        space.tabs.insert(tab, at: 0)
+        if space !== activeSpace { selectSpace(space) }
         select(tab)
     }
 

@@ -159,7 +159,8 @@ nonisolated enum FirefoxBookmarkReader {
         // The root (parent 0) holds Firefox's fixed folders: menu, toolbar, unfiled, mobile.
         var result: [Bookmark] = []
         for root in byParent[0] ?? [] {
-            for folder in children(of: root.id, depth: 0) {
+            // Tags are labels, not bookmarks: each one would come in as a folder of duplicates.
+            for folder in children(of: root.id, depth: 0) where folder.title != "tags" {
                 if folder.title == "toolbar" { result.insert(contentsOf: folder.children, at: 0) } else {
                     result.append(.folder(names[folder.title] ?? folder.title, folder.children))
                 }
@@ -168,5 +169,5 @@ nonisolated enum FirefoxBookmarkReader {
         return result
     }
 
-    private static let names = ["menu": "Bookmarks Menu", "unfiled": "Other Bookmarks", "mobile": "Mobile Bookmarks", "tags": "Tags"]
+    private static let names = ["menu": "Bookmarks Menu", "unfiled": "Other Bookmarks", "mobile": "Mobile Bookmarks"]
 }

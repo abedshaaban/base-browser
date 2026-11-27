@@ -107,6 +107,8 @@ extension BrowserStore {
         let chromiumPath = chromiumProfilePath(for: profileID)
         profiles.removeAll { $0.id == profileID }
         scheduleSave()
+        // Its history too: nothing could show it any more, but it would stay on disk.
+        HistoryStore.shared.clear(profileID: profileID)
         // Its folders go right away, or once Chromium has stopped if a page had them open.
         if let chromiumPath { ChromiumRuntime.deleteProfile(atPath: chromiumPath) {} }
     }

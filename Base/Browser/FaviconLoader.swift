@@ -16,9 +16,16 @@ final class FaviconLoader {
     static let pixelSize = 64
 
     private var images: [String: NSImage] = [:]
-    /// Sites known to have no usable icon, so every page load doesn't ask again.
-    private var misses: Set<String> = []
+    /// Sites found to have no usable icon, and when: every page load doesn't ask again, but a site
+    /// that failed (offline, say) is asked again after a while.
+    private var misses: [String: ContinuousClock.Instant] = [:]
+    /// Sites with no icon saved on disk, so view bodies asking for them don't open files each time.
+    private var notOnDisk: Set<String> = []
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    /// Bumped by `removeAll`, so a fetch already under way doesn't put its icon back afterwards.
+    private var generation = 0
+
+    static let missLifetime = Duration.seconds(60 * 60)
     private let directory: URL?
     private let session: URLSession
 
@@ -39,7 +46,11 @@ final class FaviconLoader {
     func cached(for url: URL?) -> NSImage? {
         guard let key = Self.key(for: url) else { return nil }
         if let image = images[key] { return image }
-        guard !misses.contains(key), let file = file(for: key), let image = NSImage(contentsOf: file) else { return nil }
+        guard !notOnDisk.contains(key), !isMiss(key) else { return nil }
+        guard let file = file(for: key), let image = NSImage(contentsOf: file) else {
+            notOnDisk.insert(key)
+            return nil
+        }
         images[key] = image
         return image
     }
@@ -50,7 +61,7 @@ final class FaviconLoader {
         guard let key = Self.key(for: pageURL) else { return nil }
         if !isPrivate {
             if let image = cached(for: pageURL) { return image }
-            if misses.contains(key) { return nil }
+            if isMiss(key) { return nil }
             if let running = inFlight[key] { return await running.value }
         }
         let candidates = (iconAddresses + [URL(string: "/favicon.ico", relativeTo: pageURL)?.absoluteURL].compactMap(\.self))
@@ -65,22 +76,37 @@ final class FaviconLoader {
         guard !isPrivate else { return await task.value }
 
         inFlight[key] = task
+        let started = generation
         let image = await task.value
+        // Everything was forgotten meanwhile (Clear History): nothing is kept from before.
+        guard generation == started else { return image }
         inFlight[key] = nil
         if let image {
             images[key] = image
+            misses[key] = nil
             store(image, for: key)
         } else {
-            misses.insert(key)
+            misses[key] = .now
         }
         return image
     }
 
     /// Forgets every icon, in memory and on disk.
     func removeAll() {
+        generation += 1
+        inFlight.values.forEach { $0.cancel() }
+        inFlight = [:]
         images = [:]
-        misses = []
+        misses = [:]
+        notOnDisk = []
         if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private func isMiss(_ key: String) -> Bool {
+        guard let when = misses[key] else { return false }
+        if when.duration(to: .now) < Self.missLifetime { return true }
+        misses[key] = nil
+        return false
     }
 
     // MARK: Rules

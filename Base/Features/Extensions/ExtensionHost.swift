@@ -174,10 +174,20 @@ final class ExtensionHost {
 
     /// `chrome-extension://<id>/<path>` for a running extension.
     func address(of path: String?, for id: UUID) -> URL? {
-        guard let path, let chromiumID = loaded[id], let base = URL(string: "chrome-extension://\(chromiumID)/") else { return nil }
+        guard let path, let chromiumID = loaded[id] else { return nil }
+        return Self.address(of: path, inExtension: chromiumID)
+    }
+
+    /// A page of an extension's own, from a path its manifest gives (`options_page`,
+    /// `default_popup`…). Only ever inside the extension: a manifest saying
+    /// "https://elsewhere.example" or "file:///etc/passwd" there gets nil, not that address.
+    nonisolated static func address(of path: String, inExtension chromiumID: String) -> URL? {
+        guard let base = URL(string: "chrome-extension://\(chromiumID)/") else { return nil }
         let relative = String(path.drop { $0 == "/" })
         let encoded = relative.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? relative
-        return (URL(string: relative, relativeTo: base) ?? URL(string: encoded, relativeTo: base))?.absoluteURL
+        guard let url = (URL(string: relative, relativeTo: base) ?? URL(string: encoded, relativeTo: base))?.absoluteURL,
+              url.scheme == "chrome-extension", url.host() == chromiumID else { return nil }
+        return url
     }
 
     func optionsURL(for id: UUID) -> URL? {

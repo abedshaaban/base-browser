@@ -43,8 +43,7 @@ struct SpaceEditorOverlay: View {
 private struct SpaceDraft {
     var name: String
     var icon: String
-    var colorHex: String
-    var tintIntensity: Double
+    var theme: SpaceTheme
     var profileID: UUID
 }
 
@@ -65,23 +64,21 @@ private struct SpaceEditorCard: View {
         self.store = store
         if case .edit(let id) = request, let space = store.spaces.first(where: { $0.id == id }) {
             _draft = State(initialValue: SpaceDraft(
-                name: space.name, icon: space.icon, colorHex: space.colorHex,
-                tintIntensity: space.tintIntensity, profileID: space.profileID
+                name: space.name, icon: space.icon, theme: space.theme, profileID: space.profileID
             ))
         } else {
             let usedIcons = Set(store.spaces.map(\.icon))
             _draft = State(initialValue: SpaceDraft(
                 name: "",
                 icon: SpaceIconPicker.symbols.first { !usedIcons.contains($0) } ?? "circle.fill",
-                colorHex: SpacePalette.colors[store.spaces.count % SpacePalette.colors.count],
-                tintIntensity: SpaceTint.standard,
+                theme: SpaceTheme(colorHex: SpacePalette.colors[store.spaces.count % SpacePalette.colors.count]),
                 profileID: store.activeSpace.profileID
             ))
         }
     }
 
     private var isCreating: Bool { request == .create }
-    private var color: Color { Color(hex: draft.colorHex) }
+    private var color: Color { Color(hex: draft.theme.colorHex) }
     private var placeholderName: String { "Space \(store.spaces.count + 1)" }
 
     var body: some View {
@@ -116,11 +113,11 @@ private struct SpaceEditorCard: View {
                 .overlay {
                     SpaceIconView(icon: draft.icon)
                         .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.onSpaceColor(draft.theme.colorHex))
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .shadow(color: color.opacity(0.45), radius: 10, y: 4)
-                .animation(.snappy, value: draft.colorHex)
+                .animation(.snappy, value: draft.theme.colorHex)
 
             TextField(placeholderName, text: $draft.name)
                 .textFieldStyle(.plain)
@@ -135,7 +132,7 @@ private struct SpaceEditorCard: View {
     }
 
     private var colorRow: some View {
-        SpaceColorPicker(colorHex: $draft.colorHex, intensity: $draft.tintIntensity)
+        SpaceColorPicker(theme: $draft.theme)
     }
 
     private var iconGrid: some View {
@@ -214,16 +211,16 @@ private struct SpaceEditorCard: View {
         switch request {
         case .create:
             store.addSpace(
-                name: name.isEmpty ? placeholderName : name, icon: draft.icon, colorHex: draft.colorHex,
-                tintIntensity: draft.tintIntensity, profileID: draft.profileID
+                name: name.isEmpty ? placeholderName : name, icon: draft.icon, colorHex: draft.theme.colorHex,
+                tintIntensity: draft.theme.intensity, appearance: draft.theme.appearance, grain: draft.theme.grain,
+                profileID: draft.profileID
             )
         case .edit(let id):
             guard let space = store.spaces.first(where: { $0.id == id }) else { break }
             store.updateSpace(space) {
                 if !name.isEmpty { $0.name = name }
                 $0.icon = draft.icon
-                $0.colorHex = draft.colorHex
-                $0.tintIntensity = draft.tintIntensity
+                $0.theme = draft.theme
             }
             if space.profileID != draft.profileID { store.setProfile(draft.profileID, for: space) }
         }

@@ -209,6 +209,11 @@ NS_ASSUME_NONNULL_BEGIN
               origin:(NSString *)origin
     wantsPermissions:(NSArray<NSString *> *)permissions
           completion:(void (^)(BOOL allowed))completion;
+/// Chromium took back the question still being asked (the frame went away, the page navigated):
+/// whatever asks the user goes away, and its completion's answer is no longer wanted.
+@optional
+- (void)chromiumPageWithdrewPermissionRequest:(ChromiumPage *)page;
+@required
 /// A video or the page itself went full screen, or came back.
 - (void)chromiumPage:(ChromiumPage *)page didChangeFullscreen:(BOOL)isFullscreen;
 

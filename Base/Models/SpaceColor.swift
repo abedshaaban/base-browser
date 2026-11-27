@@ -138,6 +138,26 @@ nonisolated enum SpaceTint {
         var opacity: Double
         /// Whether the sidebar (its material and text) is dark.
         var isDark: Bool
+        /// How bright the sidebar comes out, the color over its material (WCAG luminance).
+        var background: Double
+        /// Past the usual intensity: the color is the sidebar's theme, as in Arc.
+        var isThemed = false
+
+        /// Whether a color marks things on the sidebar (its icon, the loading bar). Not on a themed
+        /// sidebar, where everything is in the text color as in Arc, nor where the color wouldn't
+        /// stand out.
+        func showsAccent(_ colorHex: String) -> Bool {
+            guard !isThemed, let color = SpaceColor(hex: colorHex) else { return false }
+            return SpaceTint.contrast(color.luminance, background) >= SpaceTint.accentContrast
+        }
+    }
+
+    /// The contrast an accent needs on the sidebar (WCAG's for icons and large text is 3).
+    static let accentContrast = 2.5
+
+    /// WCAG contrast ratio of two luminances, 1 (none) to 21.
+    static func contrast(_ first: Double, _ second: Double) -> Double {
+        (max(first, second) + 0.05) / (min(first, second) + 0.05)
     }
 
     /// The color's opacity at the usual intensity, over the light and the dark material.
@@ -145,24 +165,70 @@ nonisolated enum SpaceTint {
     /// Its opacity at full intensity: the material barely shows through.
     static let fullOpacity = 0.9
 
-    static func look(colorHex: String, intensity: Double, systemIsDark: Bool) -> Look {
+    /// `appearance` is the one the space asks for (Light or Dark), or the system's (Auto). It is
+    /// kept while text stays easy to read on the color; otherwise the sidebar takes the other one.
+    static func look(colorHex: String, intensity: Double, systemIsDark: Bool, appearance: SpaceAppearance = .auto) -> Look {
         let intensity = clamped(intensity)
-        let usual = systemIsDark ? usualOpacity.dark : usualOpacity.light
+        let wantsDark = switch appearance {
+        case .auto: systemIsDark
+        case .light: false
+        case .dark: true
+        }
+        let usual = wantsDark ? usualOpacity.dark : usualOpacity.light
         let opacity = intensity <= standard
             ? usual * intensity
             : usual + (fullOpacity - usual) * (intensity - standard) / (range.upperBound - standard)
-        guard let color = SpaceColor(hex: colorHex) else { return Look(opacity: opacity, isDark: systemIsDark) }
-        // What the sidebar comes out as: the color over the system's material (roughly grey).
-        let material = systemIsDark ? 0.17 : 0.92
+        // What the sidebar comes out as: the color over the material (roughly grey).
+        let material = wantsDark ? 0.17 : 0.92
+        guard let color = SpaceColor(hex: colorHex) else {
+            let grey = SpaceColor.luminance(red: material, green: material, blue: material)
+            return Look(opacity: opacity, isDark: wantsDark, background: grey, isThemed: intensity > standard)
+        }
         let (red, green, blue) = color.rgb
         func over(_ channel: Double) -> Double { material * (1 - opacity) + channel * opacity }
         let background = SpaceColor.luminance(red: over(red), green: over(green), blue: over(blue))
-        // Contrast of white text and of black text on it (WCAG). The system's appearance stays
+        // Contrast of white text and of black text on it (WCAG). The appearance asked for stays
         // while its text is easy to read; otherwise whichever reads better.
         let whiteText = 1.05 / (background + 0.05)
         let blackText = (background + 0.05) / 0.05
-        let systemContrast = systemIsDark ? whiteText : blackText
-        let isDark = systemContrast >= 4.5 ? systemIsDark : whiteText > blackText
-        return Look(opacity: opacity, isDark: isDark)
+        let wantedContrast = wantsDark ? whiteText : blackText
+        let isDark = wantedContrast >= 4.5 ? wantsDark : whiteText > blackText
+        return Look(opacity: opacity, isDark: isDark, background: background, isThemed: intensity > standard)
+    }
+}
+
+/// Light or dark sidebar for a space: the system's (Auto), or always one of them. Choosing Light or
+/// Dark also makes the color pale or deep to suit (`adapted`).
+nonisolated enum SpaceAppearance: String, CaseIterable, Sendable {
+    case auto, light, dark
+
+    /// The lightness a color takes in this appearance: pale in Light, deep in Dark. Nil in Auto,
+    /// where a color keeps its own.
+    var lightness: Double? {
+        switch self {
+        case .auto: nil
+        case .light: 0.84
+        case .dark: 0.3
+        }
+    }
+
+    /// The color as this appearance shows it: the same hue and strength, its lightness set.
+    func adapted(_ color: SpaceColor) -> SpaceColor {
+        guard let lightness else { return color }
+        return SpaceColor(hue: color.hue, hslSaturation: color.hslSaturation, lightness: lightness)
+    }
+}
+
+/// Everything a space's look is made of, as the color picker edits it together.
+nonisolated struct SpaceTheme: Equatable, Sendable {
+    var colorHex: String
+    /// How strongly the color tints the sidebar (`SpaceTint`).
+    var intensity = SpaceTint.standard
+    var appearance = SpaceAppearance.auto
+    /// A film grain over the sidebar, 0 (none) to 1, as on paper or Arc's themes.
+    var grain = 0.0
+
+    static func clampedGrain(_ grain: Double) -> Double {
+        grain.isFinite ? min(max(grain, 0), 1) : 0
     }
 }

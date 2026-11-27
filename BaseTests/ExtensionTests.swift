@@ -9,9 +9,9 @@ struct ExtensionTests {
     // MARK: IDs
 
     @Test func unpackedIDComesFromTheRealPath() {
-        // Checked against the ID Chromium gave an unpacked extension loaded from this folder.
-        let path = "/private/tmp/claude-501/-Users-abedshaaban-Desktop-playground-base-browser/db1dfcb2-7d8c-43e0-a09f-6e44f6f1fc9a/scratchpad/probe-ext"
-        #expect(ExtensionID.forPath(path) == "opmpfieolbdjanojjicpemebapdooapo")
+        // Chromium names an unpacked extension after the SHA-256 of its folder's path, written as
+        // `idFromAKeyIsTheHashOfItsBytes` describes.
+        #expect(ExtensionID.forPath("/Users/someone/Extensions/example") == "ebmpigjkafgbiobghilgfbpnfnmlkcdl")
     }
 
     @Test func idFromAKeyIsTheHashOfItsBytes() throws {
@@ -202,6 +202,18 @@ struct ExtensionTests {
         #expect(ExtensionManifest.fileInside(folder, path: "../../etc/passwd") == nil)
         #expect(ExtensionManifest.fileInside(folder, path: "icons/../../secret") == nil)
         #expect(ExtensionManifest.fileInside(folder, path: "") == nil)
+    }
+
+    @Test func pagesAreAddressedInsideTheirExtension() {
+        let id = "ebmpigjkafgbiobghilgfbpnfnmlkcdl"
+        func address(_ path: String) -> String? { ExtensionHost.address(of: path, inExtension: id)?.absoluteString }
+        #expect(address("popup.html") == "chrome-extension://\(id)/popup.html")
+        // A manifest may start the path with "/"; it is still the extension's own file.
+        #expect(address("/ui/options.html?tab=1") == "chrome-extension://\(id)/ui/options.html?tab=1")
+        #expect(address("pages/my page.html") == "chrome-extension://\(id)/pages/my%20page.html")
+        // Nothing reaches outside it.
+        #expect(address("//evil.test/x.html") == "chrome-extension://\(id)/evil.test/x.html")
+        #expect(address("https://evil.test/") == nil)
     }
 
     // MARK: Registry

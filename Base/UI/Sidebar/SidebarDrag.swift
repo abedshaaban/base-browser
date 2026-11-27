@@ -110,6 +110,8 @@ final class SidebarDrag {
     /// dragged. Nothing else happens, so a click stays a click. Nil: a press that never drags.
     func press(at point: CGPoint?, excluding renaming: UUID?) {
         press = nil
+        // A drag handed to the system, or cancelled, never saw its button come up here.
+        isDragPress = false
         guard phase == .idle, let point, let store else { return }
         let space = store.activeSpace
         let frames = activeFrames
@@ -167,6 +169,7 @@ final class SidebarDrag {
     @discardableResult
     func cancel() -> Bool {
         press = nil
+        isDragPress = false
         guard phase == .lifted else { return false }
         settleBack()
         return true
@@ -401,6 +404,7 @@ final class SidebarDrag {
 
     /// The system drag is over, wherever it went: the item was only ever lent out.
     func handOffEnded() {
+        isDragPress = false
         guard phase == .handedOff, let origin else { return }
         finish(on: origin.target, committing: false)
     }

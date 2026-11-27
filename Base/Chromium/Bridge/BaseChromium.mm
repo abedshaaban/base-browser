@@ -745,6 +745,22 @@ class PageClient : public CefClient,
         [page_.delegate chromiumPage:page_ didChangeTitle:ToNSString(title)];
     }
 
+    /// The page sets the pointer only while it is what the pointer is over. Chromium follows the
+    /// mouse over the whole page, even where something of Base's is on top of it (the command bar,
+    /// the sidebar peeking out): there the text cursor of a field or the hand of a button stays.
+    bool OnCursorChange(CefRefPtr<CefBrowser> browser,
+                        CefCursorHandle cursor,
+                        cef_cursor_type_t type,
+                        const CefCursorInfo &custom_cursor_info) override {
+        NSView *view = page_.view;
+        NSView *content = view.window.contentView;
+        if (view == nil || content == nil || content.superview == nil) return true;
+        // In the coordinates `hitTest:` takes: those of the content view's superview.
+        NSPoint point = [content.superview convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
+        NSView *under = [content hitTest:point];
+        return under == nil || ![under isDescendantOf:view];
+    }
+
     void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString> &icon_urls) override {
         NSMutableArray<NSString *> *addresses = [NSMutableArray array];
         for (const auto &url : icon_urls) [addresses addObject:ToNSString(url)];
@@ -984,7 +1000,9 @@ class PageClient : public CefClient,
     // is typing: the address field, the find field.
 
     bool OnSetFocus(CefRefPtr<CefBrowser> browser, FocusSource source) override {
-        return page_ != nil && ![page_ mayTakeFocus];
+        // A page being closed (still in its tab's view while it unloads) never takes it.
+        if (page_ == nil) return true;
+        return ![page_ mayTakeFocus];
     }
 
     // Permissions
@@ -1048,15 +1066,30 @@ class PageClient : public CefClient,
         CefRefPtr<PageClient> client(this);
         std::string origin = requesting_origin.ToString();
         std::string page = browser->GetMainFrame()->GetURL().ToString();
+        open_prompts_.insert(prompt_id);
         [page_.delegate chromiumPage:page_
                               origin:ToNSString(requesting_origin)
                     wantsPermissions:names
                           completion:^(BOOL allowed) {
+                              // Chromium took the question back meanwhile (see OnDismissPermissionPrompt).
+                              if (client->open_prompts_.erase(prompt_id) == 0) return;
                               // Chromium files an ACCEPT in the profile for good; remember to take it back.
                               if (allowed) client->granted_.push_back({origin, page, requested_permissions});
                               callback->Continue(allowed ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DISMISS);
                           }];
         return true;
+    }
+
+    /// Chromium took a question back before it was answered: the frame that asked went away, the
+    /// page navigated or closed. The sheet asking it goes too, granting nothing.
+    void OnDismissPermissionPrompt(CefRefPtr<CefBrowser> browser,
+                                   uint64_t prompt_id,
+                                   cef_permission_request_result_t result) override {
+        if (open_prompts_.erase(prompt_id) == 0) return;
+        id<ChromiumPageDelegate> delegate = page_.delegate;
+        if (page_ != nil && [delegate respondsToSelector:@selector(chromiumPageWithdrewPermissionRequest:)]) {
+            [delegate chromiumPageWithdrewPermissionRequest:page_];
+        }
     }
 
     /// Security: takes back what this page was allowed, when it is left, reloaded or closed. Only
@@ -1098,7 +1131,7 @@ class PageClient : public CefClient,
                        CefRefPtr<CefDictionaryValue> &extra_info,
                        bool *no_javascript_access) override {
         // Pop-ups need a click; a page can't open windows by itself.
-        if (!user_gesture || page_ == nil) return true;
+        if (!user_gesture || page_ == nil || gQuitting) return true;
         BOOL background = target_disposition == CEF_WOD_NEW_BACKGROUND_TAB;
         ChromiumPage *target = [page_.delegate chromiumPage:page_ pageForNewTabWithAddress:ToNSString(target_url) inBackground:background];
         if (target == nil) return true;
@@ -1304,30 +1337,33 @@ class PageClient : public CefClient,
         // Security: this arrives on Chromium's network thread, while the page and its delegate
         // belong to the main thread (the page may be going away there right now). Nothing of the
         // page is touched here: it is looked up, and the question asked, on the main thread.
-        CefRefPtr<PageClient> client(this);
-        ChromiumSignInRequest *request = [[ChromiumSignInRequest alloc] init];
-        request.host = ToNSString(host);
-        request.port = port;
-        request.realm = ToNSString(realm);
-        request.address = ToNSString(origin_url);
-        request.comesFromProxy = isProxy;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ChromiumPage *page = client->page_;
-            id<ChromiumPageDelegate> delegate = page.delegate;
-            if (page == nil || delegate == nil) {
-                callback->Cancel();
-                return;
-            }
-            [delegate chromiumPage:page
-               needsCredentialsFor:request
-                        completion:^(NSString *user, NSString *password) {
-                            if (user == nil) {
-                                callback->Cancel();
-                            } else {
-                                callback->Continue(ToCefString(user), ToCefString(password ?: @""));
-                            }
-                        }];
-        });
+        // A thread with no autorelease pool of its own: the strings made here are let go of at once.
+        @autoreleasepool {
+            CefRefPtr<PageClient> client(this);
+            ChromiumSignInRequest *request = [[ChromiumSignInRequest alloc] init];
+            request.host = ToNSString(host);
+            request.port = port;
+            request.realm = ToNSString(realm);
+            request.address = ToNSString(origin_url);
+            request.comesFromProxy = isProxy;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                ChromiumPage *page = client->page_;
+                id<ChromiumPageDelegate> delegate = page.delegate;
+                if (page == nil || delegate == nil) {
+                    callback->Cancel();
+                    return;
+                }
+                [delegate chromiumPage:page
+                   needsCredentialsFor:request
+                            completion:^(NSString *user, NSString *password) {
+                                if (user == nil) {
+                                    callback->Cancel();
+                                } else {
+                                    callback->Continue(ToCefString(user), ToCefString(password ?: @""));
+                                }
+                            }];
+            });
+        }
         return true;
     }
 
@@ -1348,6 +1384,8 @@ class PageClient : public CefClient,
         uint32_t permissions;
     };
     std::vector<GrantedPermission> granted_;
+    /// Permission questions put to the user and not yet answered.
+    std::set<uint64_t> open_prompts_;
     // Pages waiting for a pop-up Chromium is making for them, by Chromium's number for the pop-up.
     // The page's client too: it is told when the pop-up won't come even if the page is gone by then.
     struct PendingPopup {
@@ -2533,8 +2571,11 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
     NSView *content = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_devToolsBrowser->GetHost()->GetWindowHandle());
     NSWindow *window = content.window;
     if (window == nil) {
-        if (attempt < 50) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        // Quickly for the first second, then less often for ten more: a first opening on a busy
+        // Mac can take a while, and a window never set up would stay hidden.
+        if (attempt < 150) {
+            int64_t wait = (attempt < 50 ? 20 : 100) * (int64_t)NSEC_PER_MSEC;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait), dispatch_get_main_queue(), ^{
                 [self setUpDevToolsWindow:attempt + 1];
             });
         }
@@ -3025,11 +3066,16 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
         waiting -= 1;
         if (waiting > 0) return;
         // Every cookie has been taken or turned down. Report once the ones taken are on disk too.
-        if (!context->GetCookieManager(nullptr)->FlushStore(new BlockCompletion(report))) report();
+        CefRefPtr<CefCookieManager> manager = context->GetCookieManager(nullptr);
+        if (!manager || !manager->FlushStore(new BlockCompletion(report))) report();
     };
     // A profile not used yet in this run is still opening; its cookie store says when it is ready.
     context->GetCookieManager(new BlockCompletion(^{
         CefRefPtr<CefCookieManager> manager = context->GetCookieManager(nullptr);
+        if (!manager) {
+            report();
+            return;
+        }
         [items enumerateObjectsUsingBlock:^(ChromiumCookie *item, NSUInteger index, BOOL *stop) {
             CefCookie cookie;
             CefString(&cookie.name) = ToCefString(item.name);

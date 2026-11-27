@@ -115,6 +115,11 @@ nonisolated struct SpaceRecord: Codable, Hashable, Sendable {
     /// How strongly the space's color tints the window (`SpaceTint`). Absent when it is the usual
     /// strength, and in files saved before it could be changed.
     var tintIntensity: Double?
+    /// "light" or "dark" (`SpaceAppearance`); absent for Auto, and in older files. Kept as text so a
+    /// value this version doesn't know is read as Auto instead of failing the whole file.
+    var appearance: String?
+    /// The sidebar's film grain, 0…1; absent when there is none.
+    var grain: Double?
 }
 
 /// One entry of a space's pinned list: a tab, or a folder of more entries.

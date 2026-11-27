@@ -72,6 +72,14 @@ struct BookmarkStoreTests {
         #expect(!store.roots.contains { $0.title == "Nothing" })
     }
 
+    @Test func importingNothingKeepsAnEarlierImport() throws {
+        let store = store
+        store.importFolder(named: "Imported from Chrome", children: [try page("A", "https://a.test/")])
+        // The browser's bookmarks file had gone, say: nothing came in this time.
+        #expect(store.importFolder(named: "Imported from Chrome", children: []) == 0)
+        #expect(store.pages.map(\.bookmark.title) == ["A"])
+    }
+
     @Test func removingReachesIntoFolders() throws {
         let store = store
         store.importFolder(named: "Imported", children: [
@@ -185,9 +193,11 @@ struct BookmarkReaderTests {
                                           (3, 'place:sort=8', 'Most Visited', 0, NULL, 0);
             INSERT INTO moz_bookmarks VALUES (1, 2, NULL, 0, 0, ''), (2, 2, NULL, 1, 0, 'menu'), (3, 2, NULL, 1, 1, 'toolbar'), (4, 2, NULL, 1, 2, 'unfiled'),
                                              (5, 1, 1, 3, 0, 'Mozilla'), (6, 3, NULL, 3, 1, NULL), (7, 2, NULL, 2, 0, 'Reading'), (8, 1, 2, 7, 0, 'Docs'),
-                                             (9, 1, 3, 2, 1, 'Most Visited');
+                                             (9, 1, 3, 2, 1, 'Most Visited'), (10, 2, NULL, 1, 3, 'tags'), (11, 2, NULL, 10, 0, 'reading'),
+                                             (12, 1, 2, 11, 0, NULL);
             """)
         let bookmarks = try FirefoxBookmarkReader.read(databaseAt: url)
+        // Tags label bookmarks kept elsewhere: they don't come in as a folder of copies.
         #expect(titles(Bookmark.cleaned(bookmarks)) == ["Mozilla", "[Bookmarks Menu]", "  [Reading]", "    Docs"])
     }
 

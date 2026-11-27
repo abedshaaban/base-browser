@@ -123,8 +123,10 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
     }
 
     func chromiumPage(_ page: ChromiumPage, shouldNavigateTo address: String, userGesture: Bool) -> Bool {
-        guard let tab else { return true }
-        switch ChromiumSafety.navigation(to: address) {
+        let navigation = ChromiumSafety.navigation(to: address)
+        // Chromium's own pages are refused whether or not the page still has its tab.
+        guard let tab else { return navigation != .refuse }
+        switch navigation {
         case .load:
             requestedAddress = address
             return true
@@ -323,6 +325,11 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
 
     func chromiumPage(_ page: ChromiumPage, didChangeFullscreen isFullscreen: Bool) {
         tab?.owner?.pageFullscreenChanged(isFullscreen, in: page)
+    }
+
+    func chromiumPageWithdrewPermissionRequest(_ page: ChromiumPage) {
+        // Ended as a "no": nothing is remembered as allowed.
+        if let sheet = permissionSheet { sheet.sheetParent?.endSheet(sheet, returnCode: .abort) }
     }
 }
 

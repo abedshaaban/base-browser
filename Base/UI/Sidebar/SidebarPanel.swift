@@ -21,6 +21,13 @@ final class SidebarState {
     var changingIconSpaceID: UUID?
     /// Space whose header has the color picker open (Change Color…).
     var changingColorSpaceID: UUID?
+
+    /// Something in the sidebar is open (a picker, a name being edited, a question): a peeking
+    /// sidebar stays out while it is, though the pointer may be over the picker's own window.
+    var isBusy: Bool {
+        renamingFolderID != nil || renamingSpaceID != nil || deletingSpaceID != nil || deletingFolderID != nil
+            || changingIconSpaceID != nil || changingColorSpaceID != nil
+    }
 }
 
 /// The sidebar contents: window controls, address field, the paged tab lists and the space switcher.
@@ -306,7 +313,7 @@ struct SidebarAddressField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(.primary.opacity(isHovered ? 0.09 : 0.06), in: shape)
+        .background(.primary.opacity(isHovered ? 0.11 : 0.07), in: shape)
         .overlay(alignment: .bottom) {
             if let tab { SidebarLoadingBar(tab: tab, colorHex: store.activeSpace.colorHex) }
         }
@@ -314,6 +321,7 @@ struct SidebarAddressField: View {
         .contentShape(shape)
         .onHover { isHovered = $0 }
         .onTapGesture { store.presentCommandBarForCurrentURL() }
+        .pointerStyle(.link)
         .help(ShortcutMap.current.hint("Search or enter URL", .openLocation))
     }
 
@@ -328,11 +336,12 @@ struct SidebarAddressField: View {
 private struct SidebarLoadingBar: View {
     let tab: Tab
     let colorHex: String
+    @Environment(\.sidebarLook) private var look
 
     var body: some View {
         GeometryReader { geo in
             Rectangle()
-                .fill(Color(hex: colorHex))
+                .fill(look.showsAccent(colorHex) ? AnyShapeStyle(Color(hex: colorHex)) : AnyShapeStyle(.primary))
                 .frame(width: geo.size.width * max(tab.estimatedProgress, 0.05))
                 .animation(.easeOut(duration: 0.2), value: tab.estimatedProgress)
         }

@@ -45,9 +45,9 @@ nonisolated enum BrowserImporter {
             if source.browserID == "arc" {
                 // `<Application Support>/Arc/StorableSidebar.json`, two levels above `User Data/<Profile>`.
                 let sidebar = directory.deletingLastPathComponent().deletingLastPathComponent().appending(path: "StorableSidebar.json")
-                if let data = try? Data(contentsOf: sidebar) { result += try ArcSidebarReader.read(data) }
+                if let data = try readIfPresent(sidebar) { result += try ArcSidebarReader.read(data) }
             }
-            if let data = try? Data(contentsOf: directory.appending(path: "Bookmarks")) { result += try ChromiumBookmarkReader.read(data) }
+            if let data = try readIfPresent(directory.appending(path: "Bookmarks")) { result += try ChromiumBookmarkReader.read(data) }
             return result
         case .firefox:
             let database = directory.appending(path: "places.sqlite")
@@ -56,6 +56,13 @@ nonisolated enum BrowserImporter {
         case .safari:
             return try SafariBookmarkReader.read(try protectedData(at: directory.appending(path: "Bookmarks.plist")))
         }
+    }
+
+    /// A browser that never saved any bookmarks has no file: that is none. A file that is there
+    /// but can't be read is an error, not an empty list (which would replace an earlier import).
+    private static func readIfPresent(_ file: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return try Data(contentsOf: file)
     }
 
     @concurrent

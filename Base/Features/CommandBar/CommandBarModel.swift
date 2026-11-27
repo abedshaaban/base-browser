@@ -146,6 +146,8 @@ final class CommandBarModel {
     }
 
     private func rebuild() {
+        // What is selected stays selected when results arrive late and land above it.
+        let selectedID = items.indices.contains(selection) ? items[selection].id : nil
         var result: [CommandBarItem] = []
         let text = (completion ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         var topURL: URL?
@@ -169,7 +171,7 @@ final class CommandBarModel {
             .map(CommandBarItem.history)
         result += commands
         items = Array(result.prefix(Self.maxItems))
-        selection = min(selection, max(items.count - 1, 0))
+        selection = selectedID.flatMap { id in items.firstIndex { $0.id == id } } ?? min(selection, max(items.count - 1, 0))
     }
 
     private func matchTabs(_ tokens: [String]) -> [CommandBarItem] {

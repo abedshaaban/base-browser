@@ -23,7 +23,7 @@ struct DownloadsButton: View {
                                 .animation(.easeOut(duration: 0.2), value: progress)
                         }
                     }
-                    .popover(isPresented: $isPresented, arrowEdge: .bottom) { DownloadsList() }
+                    .popover(isPresented: $isPresented, arrowEdge: .bottom) { DownloadsList().systemAppearance() }
             }
         }
         .onChange(of: manager.revealRequest) {

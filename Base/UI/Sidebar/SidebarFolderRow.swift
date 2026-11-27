@@ -9,6 +9,7 @@ struct SidebarFolderRow: View {
     let depth: Int
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
+    @Environment(\.sidebarLook) private var look
     @State private var isHovered = false
     @State private var draftName = ""
     @FocusState private var isNameFocused: Bool
@@ -38,7 +39,6 @@ struct SidebarFolderRow: View {
             } else {
                 Text(folder.name)
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -55,7 +55,8 @@ struct SidebarFolderRow: View {
         .frame(height: SidebarDrag.rowHeight)
         .background {
             if isDropTarget {
-                let color = Color(hex: space.colorHex)
+                // The space's color, or the text's where that color is the sidebar's own.
+                let color = look.showsAccent(space.colorHex) ? Color(hex: space.colorHex) : .primary
                 RoundedRectangle(cornerRadius: 8)
                     .fill(color.opacity(0.18))
                     .strokeBorder(color.opacity(0.7), lineWidth: 1.5)

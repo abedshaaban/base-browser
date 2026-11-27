@@ -14,7 +14,7 @@ struct TabHighlight: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)
         if isSelected {
             shape
-                .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.8))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.2) : Color.white.opacity(0.85))
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.08), radius: 1, y: 1)
         } else {
             shape.fill(.primary.opacity(isHovered ? 0.07 : 0))
@@ -113,7 +113,9 @@ struct SidebarTabRow: View {
             }
             Text(tab.displayTitle)
                 .font(.system(size: 13))
-                .foregroundStyle(isSelected ? .primary : isUnloaded ? .tertiary : .secondary)
+                // As in Arc, titles are in the full text color: the highlight shows which is selected.
+                // A put-away pinned tab is only a little softer, still easy to read.
+                .foregroundStyle(.primary.opacity(isUnloaded ? 0.8 : 1))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)

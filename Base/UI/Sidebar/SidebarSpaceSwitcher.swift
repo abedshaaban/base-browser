@@ -62,10 +62,15 @@ private struct SpaceSwitcherIcon: View {
     let isActive: Bool
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
+    @Environment(\.sidebarLook) private var look
     @State private var isHovered = false
 
     var body: some View {
         let color = Color(hex: space.colorHex)
+        // On a sidebar its own color covers, the active space is marked as a selected tab is.
+        let showsAccent = look.showsAccent(space.colorHex)
+        let activeFill = showsAccent ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.primary.opacity(0.2))
+        let activeIcon = showsAccent ? AnyShapeStyle(Color.onSpaceColor(space.colorHex)) : AnyShapeStyle(.primary)
         let isDropTargeted = state.drag.target == .space(space.id)
         // Under a held tab only the space it would go to lights up.
         let showsHover = isHovered && !state.drag.isActive
@@ -74,14 +79,15 @@ private struct SpaceSwitcherIcon: View {
         } label: {
             SpaceIconView(icon: space.icon)
                 .font(.system(size: isActive ? 11 : 12, weight: .semibold))
-                .foregroundStyle(isActive ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .foregroundStyle(isActive ? activeIcon : AnyShapeStyle(.secondary))
                 .frame(width: 26, height: 26)
                 .background {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(isActive ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.primary.opacity(showsHover || isDropTargeted ? 0.08 : 0)))
+                        .fill(isActive ? activeFill : AnyShapeStyle(.primary.opacity(showsHover || isDropTargeted ? 0.08 : 0)))
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(isDropTargeted ? 0.8 : 0), lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder((showsAccent ? color : .primary).opacity(isDropTargeted ? 0.8 : 0), lineWidth: 1.5)
                 }
                 .scaleEffect(isDropTargeted ? 1.12 : showsHover && !isActive ? 1.06 : 1)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -90,6 +96,9 @@ private struct SpaceSwitcherIcon: View {
         .pointerStyle(.link)
         .onHover { isHovered = $0 }
         .help(isActive ? "\(space.name) — click to edit" : space.name)
+        .accessibilityLabel(space.name)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityHint(isActive ? "Edits the space" : "Switches to the space")
         .contextMenu { SpaceMenuItems(space: space) }
         .sidebarDragSpaceIcon(space)
         .animation(.snappy(duration: 0.2), value: isActive)

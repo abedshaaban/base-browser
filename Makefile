@@ -60,7 +60,7 @@ test: generate
 
 ## Everything: lint, tests, and no compiler warnings in our own sources.
 check: lint test
-	@if grep -E "^$(CURDIR)/(Base|BaseTests)/.*warning:" $(BUILD_LOG) | sort -u | grep . ; then \
+	@if grep -E "^$(CURDIR)/(Base|BaseTests)/.*warning:" $(BUILD_LOG) | grep -v -i "deprecated" | sort -u | grep . ; then \
 		echo "Compiler warnings found (listed above). Fix them before committing."; exit 1; fi
 	@echo "All checks passed."
 

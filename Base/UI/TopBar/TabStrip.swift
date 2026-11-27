@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// First row of the top bar: space switcher, pinned tabs (the favorites every space shares, then the
@@ -95,8 +96,17 @@ private struct TabReorderDropDelegate: DropDelegate {
     let store: BrowserStore
     @Binding var dragging: Tab?
 
+    /// The tab being carried, if this drag is one: `dragging` stays set when a tab is let go
+    /// somewhere else, and text dragged in from a page later would otherwise move it.
+    private var carried: Tab? {
+        guard let dragging, NSPasteboard(name: .drag).string(forType: .string) == dragging.id.uuidString else { return nil }
+        return dragging
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { carried != nil }
+
     func dropEntered(info: DropInfo) {
-        guard let dragging, dragging.id != target.id else { return }
+        guard let dragging = carried, dragging.id != target.id else { return }
         let tabs = space?.tabs ?? store.favorites
         guard let from = tabs.firstIndex(where: { $0.id == dragging.id }),
               let to = tabs.firstIndex(where: { $0.id == target.id }) else { return }

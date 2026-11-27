@@ -109,7 +109,9 @@ extension BrowserStore {
         return Space(
             id: record.id, name: record.name, icon: record.icon,
             colorHex: SpaceColor.normalizedHex(record.colorHex) ?? SpacePalette.colors[0],
-            tintIntensity: record.tintIntensity ?? SpaceTint.standard, profileID: record.profileID,
+            tintIntensity: record.tintIntensity ?? SpaceTint.standard,
+            appearance: record.appearance.flatMap(SpaceAppearance.init(rawValue:)) ?? .auto,
+            grain: record.grain ?? 0, profileID: record.profileID,
             pinnedItems: (record.pinnedItems ?? []).map(item), isPinnedListCollapsed: record.isPinnedListCollapsed ?? false,
             tabs: record.tabs.map(tab), selectedTabID: record.selectedTabID
         )

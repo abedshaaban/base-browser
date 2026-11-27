@@ -85,6 +85,9 @@ nonisolated enum ExtensionInstaller {
         case .folder(let folder):
             try fm.copyItem(at: folder, to: destination)
         case .archive(let file):
+            // Read whole: refused first if it is bigger than any downloaded package may be.
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= maxPackageBytes else { throw Failure.unsafeContents("the package is unreasonably large.") }
             key = try unpack(try Data(contentsOf: file), into: destination)
             try validate(destination)
         case .webStore(let id):

@@ -25,6 +25,7 @@ struct PersistenceTests {
         let workProfile = store.addProfile(name: "Work")
         let work = store.addSpace(name: "Work", icon: "briefcase.fill", colorHex: "#FF6B6B", profileID: workProfile.id)
         let workTab = store.openTab(url: try TestSupport.url("https://work.test/"))
+        work.theme = SpaceTheme(colorHex: "#FF6B6B", intensity: 1.6, appearance: .dark, grain: 0.4)
         store.saveNow()
 
         let restored = TestSupport.makeStore(stateURL: stateURL)
@@ -45,7 +46,9 @@ struct PersistenceTests {
         let restoredWork = try #require(restored.spaces.last)
         #expect(restoredWork.name == "Work")
         #expect(restoredWork.icon == "briefcase.fill")
-        #expect(restoredWork.colorHex == "#FF6B6B")
+        #expect(restoredWork.theme == SpaceTheme(colorHex: "#FF6B6B", intensity: 1.6, appearance: .dark, grain: 0.4))
+        // The usual theme is saved as nothing at all, as older versions wrote it.
+        #expect(restoredHome.record.appearance == nil && restoredHome.record.grain == nil)
         #expect(restoredWork.profileID == workProfile.id)
         #expect(restoredWork.allTabs.allSatisfy { $0.profileID == workProfile.id && $0.isSuspended })
     }
