@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en" data-page="app">
+<head>
+<meta charset="utf-8">
+<title>Orders</title>
+<style>
+    body { font: 13px/1.4 system-ui, sans-serif; margin: 0; color: #1c1c1e; background: #fff; }
+    header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid #ddd; position: sticky; top: 0; background: #fff; }
+    header h1 { font-size: 17px; margin: 0; }
+    input { font: inherit; padding: 4px 8px; border: 1px solid #bbb; border-radius: 6px; width: 220px; }
+    .stat { color: #555; font-variant-numeric: tabular-nums; }
+    canvas { margin: 12px 20px 0; border: 1px solid #eee; border-radius: 8px; }
+    table { border-collapse: collapse; width: calc(100% - 40px); margin: 12px 20px 40px; }
+    th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid #eee; white-space: nowrap; }
+    th { cursor: pointer; background: #f6f6f8; position: sticky; top: 49px; }
+    td.number { text-align: right; font-variant-numeric: tabular-nums; }
+    tr.changed td { background: #fff7d6; }
+    .tag { padding: 1px 8px; border-radius: 9px; background: #e8e6ff; color: #4b3bb5; }
+    .tag.late { background: #ffe1dc; color: #b3402c; }
+    .tag.done { background: #dcf5e6; color: #1f7a45; }
+</style>
+<script src="beacon.js"></script>
+</head>
+<body>
+<header>
+    <h1>Orders</h1>
+    <input id="filter" placeholder="Filter by customer or city">
+    <span class="stat" id="count"></span>
+    <span class="stat" id="total"></span>
+    <span class="stat" id="updates"></span>
+</header>
+<canvas id="chart" width="900" height="120"></canvas>
+<table>
+    <thead><tr id="head"></tr></thead>
+    <tbody id="rows"></tbody>
+</table>
+<script>
+// A small app written the way many are: a store of 20,000 records in memory, a table drawn from it,
+// sorting and filtering, a chart, and a feed that changes some records every second and redraws.
+// Everything is seeded, so every run holds the same data and does the same work.
+(function () {
+    var seed = 987654321;
+    function random() {
+        seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+        var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    function pick(list) { return list[Math.floor(random() * list.length)]; }
+
+    var firstNames = ["Ada", "Bram", "Chidi", "Dana", "Elif", "Farid", "Greta", "Hugo", "Ines", "Jonas", "Kira", "Luca", "Mina", "Noor", "Otto", "Pia"];
+    var lastNames = ["Almeida", "Berg", "Castro", "Dupont", "Eriksen", "Fontaine", "Garcia", "Haddad", "Ivanov", "Jansen", "Kowalski", "Lindqvist", "Moreau", "Nakamura"];
+    var cities = ["Lisbon", "Oslo", "Lyon", "Porto", "Ghent", "Turin", "Graz", "Malmo", "Bergen", "Nantes", "Leiden", "Bilbao"];
+    var states = ["new", "packed", "shipped", "late", "done"];
+    var columns = [
+        { key: "id", title: "Order", number: true },
+        { key: "customer", title: "Customer" },
+        { key: "city", title: "City" },
+        { key: "items", title: "Items", number: true },
+        { key: "amount", title: "Amount", number: true },
+        { key: "state", title: "State" },
+        { key: "note", title: "Note" },
+    ];
+
+    var orders = [];
+    for (var i = 0; i < 20000; i++) {
+        orders.push({
+            id: 100000 + i,
+            customer: pick(firstNames) + " " + pick(lastNames),
+            city: pick(cities),
+            items: 1 + Math.floor(random() * 12),
+            amount: Math.round(random() * 90000) / 100,
+            state: pick(states),
+            note: "Leave with " + pick(firstNames) + " at door " + Math.floor(random() * 400),
+            history: [random(), random(), random(), random()],
+        });
+    }
+
+    var sortKey = "id";
+    var ascending = true;
+    var filterText = "";
+    var changed = {};
+    var updates = 0;
+    var totals = [];
+
+    var head = document.getElementById("head");
+    columns.forEach(function (column) {
+        var cell = document.createElement("th");
+        cell.textContent = column.title;
+        cell.addEventListener("click", function () {
+            ascending = sortKey === column.key ? !ascending : true;
+            sortKey = column.key;
+            render();
+        });
+        head.appendChild(cell);
+    });
+    document.getElementById("filter").addEventListener("input", function (event) {
+        filterText = event.target.value.toLowerCase();
+        render();
+    });
+
+    function visibleOrders() {
+        var list = orders;
+        if (filterText) {
+            list = list.filter(function (order) {
+                return order.customer.toLowerCase().indexOf(filterText) >= 0 || order.city.toLowerCase().indexOf(filterText) >= 0;
+            });
+        }
+        return list.slice().sort(function (a, b) {
+            var left = a[sortKey], right = b[sortKey];
+            var result = left < right ? -1 : left > right ? 1 : a.id - b.id;
+            return ascending ? result : -result;
+        });
+    }
+
+    function render() {
+        var list = visibleOrders();
+        var body = document.getElementById("rows");
+        var fragment = document.createDocumentFragment();
+        var sum = 0;
+        for (var n = 0; n < list.length; n++) sum += list[n].amount;
+        list.slice(0, 300).forEach(function (order) {
+            var row = document.createElement("tr");
+            if (changed[order.id]) row.className = "changed";
+            columns.forEach(function (column) {
+                var cell = document.createElement("td");
+                if (column.number) cell.className = "number";
+                if (column.key === "state") {
+                    var tag = document.createElement("span");
+                    tag.className = "tag " + order.state;
+                    tag.textContent = order.state;
+                    cell.appendChild(tag);
+                } else {
+                    cell.textContent = column.key === "amount" ? order.amount.toFixed(2) : order[column.key];
+                }
+                row.appendChild(cell);
+            });
+            fragment.appendChild(row);
+        });
+        body.replaceChildren(fragment);
+        document.getElementById("count").textContent = list.length + " orders";
+        document.getElementById("total").textContent = "total " + sum.toFixed(2);
+        document.getElementById("updates").textContent = updates + " updates";
+        drawChart(sum);
+    }
+
+    function drawChart(sum) {
+        totals.push(sum);
+        if (totals.length > 180) totals.shift();
+        var canvas = document.getElementById("chart");
+        var context = canvas.getContext("2d");
+        var low = Math.min.apply(null, totals), high = Math.max.apply(null, totals);
+        context.clearRect(0, 0, 900, 120);
+        context.strokeStyle = "#7c5cff";
+        context.lineWidth = 2;
+        context.beginPath();
+        totals.forEach(function (value, index) {
+            var x = index * 5;
+            var y = 110 - (high === low ? 50 : (value - low) / (high - low) * 100);
+            if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+        });
+        context.stroke();
+    }
+
+    // The feed: every second some orders change, the way a dashboard hears from its server.
+    setInterval(function () {
+        changed = {};
+        for (var n = 0; n < 150; n++) {
+            var order = orders[Math.floor(random() * orders.length)];
+            order.amount = Math.round((order.amount + random() * 20 - 10) * 100) / 100;
+            order.state = pick(states);
+            order.history.push(random());
+            if (order.history.length > 16) order.history.shift();
+            changed[order.id] = true;
+        }
+        updates++;
+        render();
+    }, 1000);
+
+    render();
+})();
+</script>
+</body>
+</html>

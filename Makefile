@@ -13,7 +13,7 @@ BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 INSTALL_DIR := /Applications
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-.PHONY: setup generate cef cef-latest build run release install dmg icon lint lint-fix test check clean clean-all
+.PHONY: setup generate cef cef-latest build run release install dmg icon bench lint lint-fix test check clean clean-all
 
 ## Install tools, fetch Chromium, generate the Xcode project and turn on the git hooks.
 setup:
@@ -73,6 +73,13 @@ dmg: release
 ## Redraw the app icon (Base/Resources/Assets.xcassets) after changing scripts/app-icon.swift.
 icon:
 	@swift scripts/app-icon.swift
+
+## Compare the Release build with Google Chrome on this Mac: launch time, and memory and idle cost with
+## the same pages open (about 12 minutes; both browsers run behind your windows, on empty profiles of
+## their own). Options go in ARGS: make bench ARGS="--quick", ARGS="--speedometer", ARGS="--help".
+## Build what you want measured first, with `make release`.
+bench:
+	@scripts/bench/bench.sh $(ARGS)
 
 ## Style and safety rules from .swiftlint.yml; any violation fails.
 lint:

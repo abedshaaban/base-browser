@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-page="animation">
+<head>
+<meta charset="utf-8">
+<title>Timers and animation</title>
+<style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 24px; color: #1c1c1e; background: #f4f4f6; }
+    h1 { font-size: 22px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+    .tile { width: 72px; height: 72px; border-radius: 16px; background: linear-gradient(135deg, #7c5cff, #3ec6ff); animation: spin 3s linear infinite; }
+    .tile:nth-child(3n) { animation: pulse 1.6s ease-in-out infinite alternate; background: linear-gradient(135deg, #ff8a5c, #ffd35c); }
+    .tile:nth-child(4n) { animation: slide 2.2s ease-in-out infinite alternate; background: linear-gradient(135deg, #37d67a, #2ba5a5); }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { from { transform: scale(0.7); opacity: 0.5; } to { transform: scale(1.1); opacity: 1; } }
+    @keyframes slide { from { transform: translateY(-14px); } to { transform: translateY(14px); } }
+    canvas { display: block; width: 100%; max-width: 960px; height: 360px; border-radius: 12px; background: #101018; }
+    .numbers { font-variant-numeric: tabular-nums; }
+    .bar { height: 10px; border-radius: 5px; background: #7c5cff; width: 0; transition: width 0.4s; }
+</style>
+<script src="beacon.js"></script>
+</head>
+<body>
+<h1>Timers and animation</h1>
+<p class="numbers">Clock <span id="clock">0.0</span> s · ticks <span id="ticks">0</span> · frames <span id="frames">0</span></p>
+<div class="bar" id="bar"></div>
+<div class="row" id="tiles"></div>
+<canvas id="canvas" width="960" height="360"></canvas>
+<script>
+// CSS animations, a canvas drawn every frame, a 100 ms interval, a 1 s interval and a chain of
+// timeouts: the things a page left open in a tab keeps doing. Everything is seeded, so every run
+// does the same work.
+(function () {
+    var seed = 12345;
+    function random() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+
+    var tiles = document.getElementById("tiles");
+    for (var i = 0; i < 24; i++) {
+        var tile = document.createElement("div");
+        tile.className = "tile";
+        tile.style.animationDelay = (-i * 0.13) + "s";
+        tiles.appendChild(tile);
+    }
+
+    var canvas = document.getElementById("canvas");
+    var context = canvas.getContext("2d");
+    var particles = [];
+    for (var p = 0; p < 400; p++) {
+        particles.push({ x: random() * 960, y: random() * 360, dx: random() * 2 - 1, dy: random() * 2 - 1, r: 1 + random() * 3, hue: Math.floor(random() * 360) });
+    }
+    var frames = 0;
+    function draw() {
+        frames++;
+        context.fillStyle = "rgba(16, 16, 24, 0.25)";
+        context.fillRect(0, 0, 960, 360);
+        for (var n = 0; n < particles.length; n++) {
+            var dot = particles[n];
+            dot.x += dot.dx; dot.y += dot.dy;
+            if (dot.x < 0 || dot.x > 960) dot.dx = -dot.dx;
+            if (dot.y < 0 || dot.y > 360) dot.dy = -dot.dy;
+            context.fillStyle = "hsl(" + dot.hue + ", 80%, 60%)";
+            context.beginPath();
+            context.arc(dot.x, dot.y, dot.r, 0, 6.2832);
+            context.fill();
+        }
+        requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+
+    var started = performance.now();
+    var ticks = 0;
+    var clock = document.getElementById("clock");
+    var ticksLabel = document.getElementById("ticks");
+    var framesLabel = document.getElementById("frames");
+    var bar = document.getElementById("bar");
+    setInterval(function () {
+        ticks++;
+        clock.textContent = ((performance.now() - started) / 1000).toFixed(1);
+        ticksLabel.textContent = ticks;
+    }, 100);
+    setInterval(function () {
+        framesLabel.textContent = frames;
+        bar.style.width = (10 + (ticks % 90)) + "%";
+    }, 1000);
+    (function chain() {
+        // A little work on a timeout that sets itself again, like a page polling for news.
+        var total = 0;
+        for (var k = 0; k < 20000; k++) total += Math.sqrt(k + ticks);
+        document.title = "Timers and animation · " + Math.round(total % 97);
+        setTimeout(chain, 250);
+    })();
+})();
+</script>
+</body>
+</html>
