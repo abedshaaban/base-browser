@@ -1,9 +1,8 @@
 import AppKit
 import Observation
-import WebKit
 
-/// A browser tab. The `WKWebView` is created lazily and can be discarded (suspended)
-/// to free memory; navigation history survives through `interactionState`.
+/// A browser tab. Its Chromium page is created lazily and can be discarded (suspended) to free
+/// memory; back/forward history survives as a list of addresses (see "Saved history").
 @Observable
 final class Tab: Identifiable {
     let id: UUID
@@ -16,7 +15,7 @@ final class Tab: Identifiable {
     var canGoBack = false
     var canGoForward = false
     var lastActiveAt: Date
-    /// Set when the last navigation failed; the page area shows an error page instead of the web view.
+    /// Set when the last navigation failed; the page area shows an error page instead of the page.
     var loadError: PageLoadError?
     /// True once an https page finished loading with insecure (http) resources mixed in.
     var hasMixedContent = false
@@ -25,27 +24,20 @@ final class Tab: Identifiable {
     /// True while a navigation the user asked for (typed address, back, reload) is on its way.
     /// The address field then shows where it is heading, without vouching for the connection yet.
     private(set) var showsPendingURL = false
-    /// True while Chromium's developer tools are open for this tab. (WebKit's inspector keeps its own state.)
+    /// True while Chromium's developer tools are open for this tab.
     private(set) var hasDevTools = false
+    /// Set while the tab is pinned to its space: the page it goes back to (see "Pinned page").
+    var pinnedPage: PinnedPage?
 
-    @ObservationIgnored private(set) var webView: WKWebView?
-    /// The page when Chromium is the engine; `webView` stays nil then.
     @ObservationIgnored private(set) var page: ChromiumPage?
     @ObservationIgnored private var pageDelegate: ChromiumTabDelegate?
-    /// Saved when the tab is suspended or restored from disk; applied when the web view is recreated.
-    @ObservationIgnored var pendingInteractionState: Data?
-    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
-    @ObservationIgnored private var webDelegate: TabWebDelegate?
     @ObservationIgnored weak var owner: BrowserStore?
     /// Keeps a page from burying the user in dialogs or launching other apps over and over.
     @ObservationIgnored var prompts = PagePromptGate()
-    /// Set from the moment a main-frame navigation is allowed until it commits or fails.
+    /// Set from the moment a main-frame navigation starts until it commits or fails.
     @ObservationIgnored private var isNavigationPending = false
     @ObservationIgnored private var userStartedNavigation = false
     @ObservationIgnored private var committedHost: String?
-    /// Session state from the last time it was read, reused by saves while nothing has changed.
-    @ObservationIgnored private var cachedInteractionState: Data?
-    @ObservationIgnored private var interactionStateIsStale = true
     /// Back/forward steps Chromium's page doesn't have (see "Saved history"): the ones before and
     /// after the page it started with, nearest last and nearest first.
     @ObservationIgnored private(set) var savedBack: [TabHistoryEntry] = []
@@ -53,23 +45,27 @@ final class Tab: Identifiable {
     /// Set when the page's own list has been copied into the saved steps (quitting): it isn't counted twice.
     @ObservationIgnored private var pageHistoryKept = false
 
-    /// True when no web view is alive (never loaded, or discarded to save memory).
+    /// True when no page is alive (never loaded, or discarded to save memory).
     private(set) var isSuspended = true
 
-    init(
-        id: UUID = UUID(), profileID: UUID, url: URL?, title: String = "", lastActiveAt: Date = .now,
-        interactionState: Data? = nil, history: TabHistory? = nil
-    ) {
+    init(id: UUID = UUID(), profileID: UUID, url: URL?, title: String = "", lastActiveAt: Date = .now, history: TabHistory? = nil) {
         self.id = id
         self.profileID = profileID
         self.url = url
         self.title = title
         self.lastActiveAt = lastActiveAt
-        self.pendingInteractionState = interactionState
         if let history, url != nil {
             savedBack = history.back
             savedForward = history.forward
         }
+    }
+
+    /// A tab as the session file (or a tab being moved to another profile) describes it.
+    convenience init(record: TabRecord, profileID: UUID) {
+        self.init(
+            id: record.id, profileID: profileID, url: record.url, title: record.title, lastActiveAt: record.lastActiveAt, history: record.history
+        )
+        pinnedPage = record.pinnedPage
     }
 
     var displayTitle: String {
@@ -77,44 +73,13 @@ final class Tab: Identifiable {
         return url?.host() ?? "New Tab"
     }
 
-    // MARK: Web view lifecycle
+    // MARK: Page lifecycle
 
-    /// Returns the live web view, creating (and restoring) it if needed.
-    func ensureWebView(configuration: () -> WKWebViewConfiguration) -> WKWebView {
-        if let webView { return webView }
-        let webView = BrowserWebView(frame: .zero, configuration: configuration())
-        attach(webView)
-        if let state = pendingInteractionState {
-            webView.interactionState = state
-            // State saved before anything loaded restores to an empty tab: load the address instead.
-            if webView.backForwardList.currentItem == nil, let url { beginUserNavigation(); Tab.start(url, in: webView) }
-        } else if let url {
-            beginUserNavigation()
-            Tab.start(url, in: webView)
-        }
-        pendingInteractionState = nil
-        return webView
-    }
-
-    /// Adopts a web view WebKit created for us (e.g. `window.open` / target=_blank).
-    func attach(_ webView: WKWebView) {
-        let delegate = TabWebDelegate(tab: self)
-        webDelegate = delegate
-        webView.navigationDelegate = delegate
-        webView.uiDelegate = delegate
-        webView.allowsBackForwardNavigationGestures = true
-        webView.allowsMagnification = true
-        webView.isInspectable = true
-        webView.customUserAgent = Tab.userAgent
-        (webView as? BrowserWebView)?.tab = self
-        self.webView = webView
-        isSuspended = false
-        observe(webView)
-    }
-
-    /// Returns the live Chromium page, creating it (and loading the tab's address) if needed.
-    func ensurePage(profilePath: String?) -> ChromiumPage {
+    /// Returns the live Chromium page, creating it (and loading the tab's address) if needed. Nil
+    /// while Chromium isn't running (the unit tests): the tab then stays unloaded.
+    func ensurePage(profilePath: String?) -> ChromiumPage? {
         if let page { return page }
+        guard ChromiumRuntime.isRunning else { return nil }
         let page = ChromiumPage(profilePath: profilePath)
         attach(page)
         if let url {
@@ -138,49 +103,31 @@ final class Tab: Identifiable {
         isSuspended = false
     }
 
-    /// Discards the web view to reclaim memory, keeping history so it can be restored.
+    /// Discards the page to reclaim memory, keeping history so it can be restored.
     func suspend() {
-        if let page {
-            // Chromium can't hand over a page's history to restore later: the list of addresses is
-            // kept instead, for Back and Forward to step through (see "Saved history").
-            keepLiveSteps()
-            endNavigation()
-            // While the page can still say so and the window is still around it.
-            owner?.endPageFullscreen(of: page)
-            page.delegate = nil
-            page.view.removeFromSuperview()
-            page.close()
-            self.page = nil
-            pageDelegate = nil
-            isSuspended = true
-            isLoading = false
-            hoveredLink = nil
-            pageHistoryChanged(canGoBack: false, canGoForward: false)
-            return
-        }
-        guard let webView else { return }
-        pendingInteractionState = Tab.archive(webView.interactionState)
-        cachedInteractionState = nil
-        interactionStateIsStale = true
+        guard let page else { return }
+        // Chromium can't hand over a page's history to restore later: the list of addresses is
+        // kept instead, for Back and Forward to step through (see "Saved history").
+        keepLiveSteps()
         endNavigation()
-        observations.removeAll()
-        webView.stopLoading()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.removeFromSuperview()
-        self.webView = nil
-        webDelegate = nil
+        // While the page can still say so and the window is still around it.
+        owner?.endPageFullscreen(of: page)
+        page.delegate = nil
+        page.view.removeFromSuperview()
+        page.close()
+        self.page = nil
+        pageDelegate = nil
         isSuspended = true
         isLoading = false
         hoveredLink = nil
+        pageHistoryChanged(canGoBack: false, canGoForward: false)
     }
 
     func load(_ url: URL) {
         self.url = url
         loadError = nil
         beginUserNavigation()
-        if let page { page.loadAddress(url.absoluteString) }
-        if let webView { Tab.start(url, in: webView) }
+        page?.loadAddress(url.absoluteString)
     }
 
     /// Tries the failed page again (or reloads after a crash).
@@ -188,12 +135,6 @@ final class Tab: Identifiable {
         guard let error = loadError else { return }
         loadError = nil
         if error.kind != .crashed, let url = error.url { load(url) } else { reload() }
-    }
-
-    /// Drops the error page and returns to the page that was showing before the failed navigation.
-    func dismissError() {
-        loadError = nil
-        if let current = webView?.url ?? page?.address.flatMap(URL.init(string:)) { url = current }
     }
 
     /// How trustworthy the connection to the current page is, for the address field icon.
@@ -206,79 +147,93 @@ final class Tab: Identifiable {
         switch url.scheme?.lowercased() {
         case "https": return hasMixedContent ? .notSecure : .secure
         case "http": return ["localhost", "127.0.0.1"].contains(url.host() ?? "") ? .local : .notSecure
-        case "file", "about", "webkit-extension", "chrome", "devtools": return .local
+        case "file", "about", "chrome", "devtools": return .local
         default: return .unknown
         }
     }
 
     func goBack() {
-        if let page {
-            if page.canGoBack {
-                userStartedNavigation = true
-                page.goBack()
-            } else {
-                stepIntoSavedHistory(back: true)
-            }
+        guard let page else { return }
+        if page.canGoBack {
+            userStartedNavigation = true
+            page.goBack()
+        } else {
+            stepIntoSavedHistory(back: true)
         }
-        guard let webView, webView.canGoBack else { return }
-        userStartedNavigation = true
-        webView.goBack()
     }
 
     func goForward() {
-        if let page {
-            if page.canGoForward {
-                userStartedNavigation = true
-                page.goForward()
-            } else {
-                stepIntoSavedHistory(back: false)
-            }
+        guard let page else { return }
+        if page.canGoForward {
+            userStartedNavigation = true
+            page.goForward()
+        } else {
+            stepIntoSavedHistory(back: false)
         }
-        guard let webView, webView.canGoForward else { return }
-        userStartedNavigation = true
-        webView.goForward()
     }
 
     func reload() {
         page?.reload()
-        webView?.reload()
     }
 
     func stopLoading() {
         page?.stopLoading()
-        webView?.stopLoading()
     }
 
     var record: TabRecord {
-        TabRecord(
-            id: id, url: url, title: title, lastActiveAt: lastActiveAt, interactionState: interactionState(fresh: true), history: history
-        )
+        TabRecord(id: id, url: url, title: title, lastActiveAt: lastActiveAt, history: history, pinnedPage: pinnedPage)
     }
 
-    /// What a periodic save writes: like `record`, but a tab that hasn't navigated since the last
-    /// save reuses the state it already has instead of asking WebKit to serialise it again.
-    /// The visible tab is always read fresh, since scrolling and typing change its state.
-    func recordForAutosave(isVisible: Bool) -> TabRecord {
-        TabRecord(
-            id: id, url: url, title: title, lastActiveAt: lastActiveAt, interactionState: interactionState(fresh: isVisible), history: history
-        )
+    /// The record as its place in the session file keeps it: with the tab's profile when that isn't
+    /// `placeProfileID`, the profile of the space it is in (nil for a favorite, which is in none).
+    func record(in placeProfileID: UUID?) -> TabRecord {
+        var record = record
+        if profileID != placeProfileID { record.profileID = profileID }
+        return record
     }
 
-    private func interactionState(fresh: Bool) -> Data? {
-        guard let webView else { return pendingInteractionState }
-        // Nothing has loaded yet: an empty state would restore to a blank tab, so save none
-        // and let the address be loaded again instead.
-        guard webView.backForwardList.currentItem != nil else { return nil }
-        if fresh || interactionStateIsStale {
-            cachedInteractionState = Tab.archive(webView.interactionState)
-            interactionStateIsStale = false
+    // MARK: Pinned page
+    // A tab pinned to its space keeps the page it was pinned on. Browsing away from it is fine (the
+    // sidebar marks the row with a "/"), and the tab can be taken back there at any time. When its
+    // page is put away (the × on its row) it starts over there, the way Arc's pinned tabs do.
+
+    /// True when the tab is pinned to its space and showing some other page.
+    var hasLeftPinnedPage: Bool {
+        guard let pinnedPage else { return false }
+        return !pinnedPage.matches(url)
+    }
+
+    /// Loads the pinned page in the live page, keeping Back and Forward.
+    func goToPinnedPage() {
+        guard let pinnedPage else { return }
+        if page == nil {
+            startOverAtPinnedPage()
+        } else {
+            title = pinnedPage.title
+            load(pinnedPage.url)
         }
-        return cachedInteractionState
+    }
+
+    /// For a tab with no page: it shows the pinned page's address and title, with nothing to go back
+    /// or forward to, and loads it when next selected.
+    func startOverAtPinnedPage() {
+        guard let pinnedPage, page == nil else { return }
+        if pinnedPage.url.host() != url?.host() {
+            favicon = nil
+            committedHost = nil
+        }
+        url = pinnedPage.url
+        title = pinnedPage.title
+        loadError = nil
+        hasMixedContent = false
+        savedBack = []
+        savedForward = []
+        pageHistoryChanged(canGoBack: false, canGoForward: false)
     }
 
     // MARK: Saved history
-    // WebKit hands over a page's whole back/forward list to save and put back. Chromium only lets
-    // the list be read. So when a Chromium page goes away (the tab is suspended, the app quits, the
+    // Chromium lets a page's back/forward list be read, but not handed to a new page. So when a page
+    // goes away (the tab is suspended, the app quits, the
     // tab is closed and reopened, or moved to another profile) the tab keeps the list as addresses
     // and titles, and steps through it itself: once Chromium's own list runs out, Back and Forward
     // load the next saved address in a page started over. Scroll position and form contents of
@@ -318,11 +273,7 @@ final class Tab: Identifiable {
     func pageHistoryChanged(canGoBack liveBack: Bool, canGoForward liveForward: Bool) {
         // A page with somewhere to go back to has gone somewhere new since it was started, and
         // going somewhere new is what empties the forward list.
-        if liveBack, !pageHistoryKept {
-            savedForward = []
-            // And what WebKit saved for this tab describes a page it has now left.
-            if page != nil { pendingInteractionState = nil }
-        }
+        if liveBack, !pageHistoryKept { savedForward = [] }
         canGoBack = liveBack || !savedBack.isEmpty
         canGoForward = liveForward || !savedForward.isEmpty
     }
@@ -350,25 +301,9 @@ final class Tab: Identifiable {
     }
 
     // MARK: Navigation state
-    // WebKit reports the address a page is *heading to* as soon as a navigation starts. A page can
-    // start one that never arrives and keep showing its own content, so the address field only
-    // follows along for navigations the user started; everything else waits for the page to commit.
-
-    /// A main-frame navigation was allowed to go ahead.
-    func navigationRequested() {
-        isNavigationPending = true
-    }
-
-    /// The web view's `url` changed.
-    func webViewURLChanged(to newURL: URL?) {
-        guard let newURL else { return }
-        if isNavigationPending, !userStartedNavigation {
-            // Jumping to an anchor on the same page never commits; it is safe to show right away.
-            guard let url, Tab.withoutFragment(newURL) == Tab.withoutFragment(url) else { return }
-            isNavigationPending = false
-        }
-        url = newURL
-    }
+    // A page can start a navigation that never arrives and keep showing its own content, so the
+    // address field only shows where a navigation is heading when the user started it; the lock
+    // and everything else wait for the page to commit.
 
     /// `keepsError`: the error page stays up unless the user started this navigation (Chromium,
     /// which takes it down once something else arrives instead).
@@ -381,10 +316,7 @@ final class Tab: Identifiable {
 
     func navigationCommitted(to committedURL: URL?, hasOnlySecureContent: Bool = true) {
         endNavigation()
-        interactionStateIsStale = true
         prompts.reset()
-        // Steps saved under Chromium mean nothing to WebKit, which keeps its own list from here on.
-        if webView != nil { (savedBack, savedForward) = ([], []) }
         if let committedURL { url = committedURL }
         hasMixedContent = url?.scheme == "https" && !hasOnlySecureContent
         let host = url?.host()
@@ -426,88 +358,12 @@ final class Tab: Identifiable {
         showsPendingURL = false
     }
 
-    private static func withoutFragment(_ url: URL) -> String {
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        components?.fragment = nil
-        return components?.string ?? url.absoluteString
-    }
-
-    // MARK: Private
-
-    private func observe(_ webView: WKWebView) {
-        observations = [
-            webView.observe(\.title) { [weak self] wv, _ in
-                MainActor.assumeIsolated { if let t = wv.title, !t.isEmpty { self?.title = t } }
-            },
-            webView.observe(\.url) { [weak self] wv, _ in
-                MainActor.assumeIsolated { self?.webViewURLChanged(to: wv.url) }
-            },
-            webView.observe(\.isLoading) { [weak self] wv, _ in
-                MainActor.assumeIsolated {
-                    self?.isLoading = wv.isLoading
-                    // However the load ended, nothing is pending any more.
-                    if !wv.isLoading { self?.endNavigation() }
-                }
-            },
-            webView.observe(\.hasOnlySecureContent) { [weak self] wv, _ in
-                MainActor.assumeIsolated { self?.securityChanged(hasOnlySecureContent: wv.hasOnlySecureContent) }
-            },
-            webView.observe(\.estimatedProgress) { [weak self] wv, _ in
-                MainActor.assumeIsolated { self?.estimatedProgress = wv.estimatedProgress }
-            },
-            webView.observe(\.canGoBack) { [weak self] wv, _ in
-                MainActor.assumeIsolated { self?.canGoBack = wv.canGoBack }
-            },
-            webView.observe(\.canGoForward) { [weak self] wv, _ in
-                MainActor.assumeIsolated { self?.canGoForward = wv.canGoForward }
-            },
-        ]
-    }
-
-    /// Local files need read access to their folder so pages can load their own images and scripts.
-    private static func start(_ url: URL, in webView: WKWebView) {
-        if url.isFileURL {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            webView.load(URLRequest(url: url))
-        }
-    }
-
-    func didCommitNavigation() {
-        guard let webView else { return }
-        navigationCommitted(to: webView.url, hasOnlySecureContent: webView.hasOnlySecureContent)
-        let zoom = ZoomStore.shared.zoom(for: webView.url)
-        if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
-    }
-
     func didCrash() {
         if !isPrivate { NSLog("Base: web content process terminated for \(url?.host() ?? "a tab")") }
         endNavigation()
         isLoading = false
         loadError = .crashed(url: url)
     }
-
-    func didFinishNavigation() {
-        guard let webView else { return }
-        interactionStateIsStale = true
-        securityChanged(hasOnlySecureContent: webView.hasOnlySecureContent)
-        owner?.didFinishNavigation(in: self)
-        let host = webView.url?.host()
-        Task {
-            guard let image = await FaviconLoader.shared.favicon(for: webView, isPrivate: isPrivate) else { return }
-            // A slow answer must not land on the next site the tab went to.
-            if self.webView?.url?.host() == host { favicon = image }
-        }
-    }
-
-    /// `interactionState` is opaque but is `NSData` on macOS, so it can be persisted as-is.
-    private static func archive(_ state: Any?) -> Data? {
-        state as? Data
-    }
-
-    /// Present as Safari so sites serve their modern experience to WebKit.
-    static let userAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
 }
 
 enum PageSecurity {

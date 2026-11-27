@@ -57,6 +57,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// "158.0.8127.89"
 @property (class, nonatomic, readonly) NSString *chromiumVersion;
 
+// Extensions. Chromium only adds or removes extensions when it starts.
+
+/// The unpacked extensions for Chromium to load: call before `startWithRootPath:` (later calls do
+/// nothing). Only existing folders inside `root` are passed on, by their real paths; a path with a
+/// comma in it is left out. They load into every profile with a folder, never into private ones.
++ (void)setExtensionFolders:(NSArray<NSString *> *)folders inside:(NSString *)root;
+/// The folders Chromium was given when it started, as real paths. Empty before it starts.
+@property (class, nonatomic, readonly) NSArray<NSString *> *loadedExtensionFolders;
+
 @property (class, nonatomic, weak, nullable) id<ChromiumDownloadDelegate> downloadDelegate;
 + (void)cancelDownload:(NSInteger)identifier;
 
@@ -330,6 +339,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stopFindingKeepingSelection:(BOOL)keepSelection;
 /// Runs a script in one frame of the page (see `ChromiumContextInfo.frameIdentifier`).
 - (void)runJavaScript:(NSString *)script inFrame:(NSString *)frameIdentifier;
+
+// MARK: Fitting the content (extension pop-ups)
+/// Has Chromium lay the page out at the size its content wants, between `minimum` and `maximum`
+/// (points), and report that size to `handler` on the main thread whenever it changes. The view's
+/// size is left to the caller. Call before the first load.
+- (void)fitContentBetween:(NSSize)minimum
+                      and:(NSSize)maximum
+                  handler:(void (^)(NSSize size))handler NS_SWIFT_NAME(fitContent(minimum:maximum:handler:));
 @end
 
 NS_ASSUME_NONNULL_END

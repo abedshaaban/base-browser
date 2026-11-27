@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import WebKit
 
 /// State of one import from another browser: what to bring over, and how each part went.
 @Observable
@@ -65,14 +64,9 @@ final class BrowserImportModel {
                 case .cookies:
                     let filter = DomainFilter(domainFilter)
                     let report: (Double) -> Void = { self.statuses[kind] = .running($0) }
-                    let summary = switch PageEngine.current {
-                    case .webKit:
-                        try await CookieImporter.run(source, filter: filter, into: store.dataStore(for: profileID), progress: report)
-                    case .chromium:
-                        try await CookieImporter.run(
-                            source, filter: filter, intoChromiumProfile: store.chromiumProfilePath(for: profileID), progress: report
-                        )
-                    }
+                    let summary = try await CookieImporter.run(
+                        source, filter: filter, intoChromiumProfile: store.chromiumProfilePath(for: profileID), progress: report
+                    )
                     statuses[kind] = summary.imported == 0
                         ? .nothing("No cookies found")
                         : .done("\(Self.counted(summary.imported, "cookie")) from \(Self.counted(summary.domains.count, "site"))")

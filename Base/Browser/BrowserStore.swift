@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import SwiftUI
-import WebKit
 
 /// Single source of truth for the browser: profiles, spaces, tabs, selection, and persistence.
 /// Both layouts (sidebar / top bar) are just views over this store.
@@ -9,6 +8,10 @@ import WebKit
 final class BrowserStore {
     var profiles: [Profile]
     var spaces: [Space]
+    /// The favorites grid at the top of every space ("Pin to Top"). A favorite is in no space: it
+    /// shows in whichever one it is selected in, and keeps the profile it was pinned in, so it stays
+    /// signed in wherever it is opened from.
+    var favorites: [Tab]
     var activeSpaceID: UUID
     var recentlyClosed: [TabRecord]
 
@@ -38,13 +41,6 @@ final class BrowserStore {
     /// Saved pages. Every window of the app shares one set; tests get their own next to their state file.
     @ObservationIgnored let bookmarks: BookmarkStore
 
-    /// Hooks other features (e.g. extensions) use to customize every new web view configuration.
-    @ObservationIgnored var configurationHooks: [(WKWebViewConfiguration, Profile) -> Void] = []
-
-    /// Observers notified of tab lifecycle changes (used e.g. by the extension host).
-    @ObservationIgnored var tabEventObservers: [(TabEvent) -> Void] = []
-
-    @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     // Used by the persistence and maintenance extensions.
     @ObservationIgnored var saveTask: Task<Void, Never>?
     @ObservationIgnored var saveDeadline: ContinuousClock.Instant?
@@ -71,11 +67,15 @@ final class BrowserStore {
             let (profile, space) = BrowserStore.makePrivateSession()
             profiles = [profile]
             spaces = [space]
+            favorites = []
             activeSpaceID = space.id
             recentlyClosed = []
-        } else if let state = BrowserStore.loadState(from: stateURL) {
+        } else if let state = BrowserStore.loadState(from: stateURL).map(BrowserStore.gatheringFavorites) {
+            let known = Set(state.profiles.map(\.id))
             profiles = state.profiles
-            spaces = state.spaces.map(BrowserStore.makeSpace)
+            spaces = state.spaces.map { BrowserStore.makeSpace(from: $0, profiles: known) }
+            // A favorite whose profile has gone (a damaged file) loads in the first space's.
+            favorites = (state.favorites ?? []).map { BrowserStore.makeTab(from: $0, profileID: state.spaces[0].profileID, profiles: known) }
             activeSpaceID = state.activeSpaceID ?? state.spaces[0].id
             recentlyClosed = state.recentlyClosed
         } else {
@@ -83,56 +83,49 @@ final class BrowserStore {
             let space = Space(name: "Personal", icon: "person.fill", colorHex: SpacePalette.colors[0], profileID: profile.id)
             profiles = [profile]
             spaces = [space]
+            favorites = []
             activeSpaceID = space.id
             recentlyClosed = []
         }
 
         if !spaces.contains(where: { $0.id == activeSpaceID }) { activeSpaceID = spaces[0].id }
-        for tab in spaces.flatMap(\.allTabs) { tab.owner = self }
+        for tab in allTabs { tab.owner = self }
         startMaintenance()
-        if PageEngine.current == .chromium { observeWindowFullscreenExit() }
+        observeWindowFullscreenExit()
     }
 
     // MARK: Derived state
 
     var activeSpace: Space { spaces.first { $0.id == activeSpaceID } ?? spaces[0] }
-    var selectedTab: Tab? { activeSpace.selectedTab }
+    var selectedTab: Tab? { selectedTab(in: activeSpace) }
+
+    /// The tab a space shows: one of its own, or a favorite.
+    func selectedTab(in space: Space) -> Tab? {
+        guard let id = space.selectedTabID else { return nil }
+        return favorites.first { $0.id == id } ?? space.tab(id: id)
+    }
 
     func profile(id: UUID) -> Profile? { profiles.first { $0.id == id } }
+
+    func isFavorite(_ tab: Tab) -> Bool { favorites.contains { $0.id == tab.id } }
+
+    /// The space a tab is in. Nil for a favorite, which is in none (see `space(showing:)`).
     func space(containing tab: Tab) -> Space? { spaces.first { $0.contains(tab) } }
 
-    // MARK: Profiles & web view configuration
+    /// The space a tab is in or, for a favorite, the one it is showing in: the active space. For
+    /// acting on a tab where the user sees it (opening a tab next to it, closing the others).
+    func space(showing tab: Tab) -> Space? { isFavorite(tab) ? activeSpace : space(containing: tab) }
 
-    /// Each profile gets an isolated, persistent cookie/storage jar.
-    func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
-        if let store = dataStores[profileID] { return store }
-        let store = AppPaths.isIsolated || isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: profileID)
-        dataStores[profileID] = store
-        return store
-    }
+    /// Where a tab sits in the sidebar: the favorites, or one of the two places in its space.
+    func section(of tab: Tab) -> TabSection? { isFavorite(tab) ? .top : space(containing: tab)?.section(of: tab) }
 
-    func makeConfiguration(for profileID: UUID) -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = dataStore(for: profileID)
-        configuration.preferences.isElementFullscreenEnabled = true
-        configuration.allowsAirPlayForMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
-        // Pop-ups need a click; a page can't open windows by itself.
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        ContextMenuBridge.install(in: configuration)
-        LinkHoverBridge.install(in: configuration)
-        PageCompatibility.install(in: configuration)
-        WebInspector.enableDeveloperExtras(in: configuration)
-        if let profile = profile(id: profileID) {
-            for hook in configurationHooks { hook(configuration, profile) }
-        }
-        return configuration
-    }
+    /// Every tab a space lists, in sidebar order: the favorites, then its own. ⌘1–9 count these.
+    func tabs(in space: Space) -> [Tab] { favorites + space.allTabs }
 
-    /// Live web view for a tab (wakes it up if suspended).
-    func webView(for tab: Tab) -> WKWebView {
-        tab.ensureWebView { makeConfiguration(for: tab.profileID) }
-    }
+    /// Every tab in the window: the favorites and each space's own.
+    var allTabs: [Tab] { favorites + spaces.flatMap(\.allTabs) }
+
+    // MARK: Profiles
 
     @discardableResult
     func addProfile(name: String) -> Profile {
@@ -160,7 +153,7 @@ final class BrowserStore {
 
     func deleteSpace(_ space: Space) {
         guard spaces.count > 1 else { return }
-        // Closed like any other tabs: they can be reopened, and observers (extensions) hear about it.
+        // Closed like any other tabs, so they can be reopened. The favorites aren't the space's, and stay.
         space.allTabs.reversed().forEach { close($0) }
         spaces.removeAll { $0.id == space.id }
         if activeSpaceID == space.id { activeSpaceID = spaces[0].id }
@@ -169,7 +162,7 @@ final class BrowserStore {
 
     func selectSpace(_ space: Space) {
         activeSpaceID = space.id
-        space.selectedTab?.lastActiveAt = .now
+        selectedTab(in: space)?.lastActiveAt = .now
         endPageFullscreenIfHidden()
         scheduleSave()
     }
@@ -191,13 +184,14 @@ final class BrowserStore {
 
     // MARK: Tabs
 
+    /// A tab opened from another (`anchor`: a link in it, Duplicate) loads in that tab's profile, the
+    /// way Chromium opens a page a link asks for: a link in a favorite stays signed in.
     @discardableResult
     func openTab(url: URL?, in space: Space? = nil, select: Bool = true, after anchor: Tab? = nil) -> Tab {
         let space = space ?? activeSpace
-        let tab = Tab(profileID: space.profileID, url: url)
+        let tab = Tab(profileID: anchor?.profileID ?? space.profileID, url: url)
         tab.owner = self
         insert(tab, into: space, after: anchor)
-        emit(.opened(tab))
         if select {
             self.select(tab)
         } else if url != nil {
@@ -225,56 +219,54 @@ final class BrowserStore {
         }
     }
 
-    /// Wraps a web view WebKit created for `window.open` / target=_blank.
-    func adoptTab(webView: WKWebView, url: URL? = nil, after anchor: Tab) {
-        let space = space(containing: anchor) ?? activeSpace
-        let tab = Tab(profileID: space.profileID, url: url)
-        tab.owner = self
-        tab.attach(webView)
-        insert(tab, into: space, after: anchor)
-        emit(.opened(tab))
-        select(tab)
-        scheduleSave()
-    }
-
+    /// Shows a tab, switching to its space. A favorite shows in the space the user is in.
     func select(_ tab: Tab) {
-        guard let space = space(containing: tab) else { return }
-        let previous = selectedTab
+        guard let space = space(showing: tab) else { return }
         activeSpaceID = space.id
         space.selectedTabID = tab.id
         tab.lastActiveAt = .now
-        if previous?.id != tab.id { emit(.activated(tab, previous: previous)) }
         endPageFullscreenIfHidden()
         scheduleSave()
     }
 
     /// `remember: false` skips the reopen list, for tabs that never showed a page.
     func close(_ tab: Tab, remember: Bool = true) {
-        guard let space = space(containing: tab) else { return }
+        guard isFavorite(tab) || space(containing: tab) != nil else { return }
         if remember { rememberClosed(tab.record) }
 
-        let ordered = space.allTabs
-        let index = ordered.firstIndex { $0.id == tab.id } ?? 0
-        space.pinnedTabs.removeAll { $0.id == tab.id }
-        space.tabs.removeAll { $0.id == tab.id }
-        emit(.closed(tab))
+        // A favorite can be showing in every space; any other tab only in its own. Each moves on
+        // to the tab that took its place in the list.
+        let showing = spaces.filter { $0.selectedTabID == tab.id }
+        let indices = showing.map { space in tabs(in: space).firstIndex { $0.id == tab.id } ?? 0 }
+        detach(tab)
         tab.suspend()
 
-        if space.selectedTabID == tab.id {
-            let remaining = space.allTabs
+        for (space, index) in zip(showing, indices) {
+            let remaining = tabs(in: space)
             space.selectedTabID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
         }
         scheduleSave()
     }
 
-    func closeSelectedTab() {
-        if let tab = selectedTab { close(tab) }
+    /// Takes a tab out of the favorites or out of its space. False when it is in neither.
+    @discardableResult
+    func detach(_ tab: Tab) -> Bool {
+        if let index = favorites.firstIndex(where: { $0.id == tab.id }) {
+            favorites.remove(at: index)
+            return true
+        }
+        return space(containing: tab)?.detach(tab) ?? false
     }
 
-    /// Quitting with Chromium: the pages are about to close, and Chromium's back/forward list goes with
+    /// ⌘W. A tab pinned to its space stays, with its page put away (see `dismiss`).
+    func closeSelectedTab() {
+        if let tab = selectedTab { dismiss(tab) }
+    }
+
+    /// Quitting: the pages are about to close, and Chromium's back/forward list goes with
     /// each one. Every tab takes its own copy now (see `Tab`'s "Saved history") for the session file.
     func keepPageHistoriesForQuit() {
-        for tab in spaces.flatMap(\.allTabs) { tab.keepPageHistory() }
+        for tab in allTabs { tab.keepPageHistory() }
     }
 
     static let recentlyClosedLimit = 300
@@ -286,7 +278,6 @@ final class BrowserStore {
         guard record.url != nil else { return }
         recentlyClosed.insert(record, at: 0)
         if recentlyClosed.count > Self.recentlyClosedWithHistory {
-            recentlyClosed[Self.recentlyClosedWithHistory].interactionState = nil
             recentlyClosed[Self.recentlyClosedWithHistory].history = nil
         }
         if recentlyClosed.count > Self.recentlyClosedLimit { recentlyClosed.removeLast(recentlyClosed.count - Self.recentlyClosedLimit) }
@@ -299,68 +290,63 @@ final class BrowserStore {
     func reopen(_ record: TabRecord) {
         guard let index = recentlyClosed.firstIndex(where: { $0.id == record.id }) else { return }
         recentlyClosed.remove(at: index)
-        let tab = Tab(
-            profileID: activeSpace.profileID, url: record.url, title: record.title,
-            interactionState: record.interactionState, history: record.history
-        )
+        let tab = Tab(profileID: activeSpace.profileID, url: record.url, title: record.title, history: record.history)
         tab.owner = self
         activeSpace.tabs.insert(tab, at: 0)
-        emit(.opened(tab))
         select(tab)
     }
 
+    /// Pin / Unpin Tab (the menu, its shortcut and the command bar): a pinned tab, wherever it is
+    /// pinned, goes back to the regular tabs; any other is pinned to its space, as ⌘D does in Arc.
+    /// The favorites are a step further, through "Pin to Top".
     func togglePin(_ tab: Tab) {
-        guard let space = space(containing: tab) else { return }
-        if space.isPinned(tab) {
-            space.pinnedTabs.removeAll { $0.id == tab.id }
-            space.tabs.insert(tab, at: 0)
-        } else {
-            space.tabs.removeAll { $0.id == tab.id }
-            space.pinnedTabs.append(tab)
-        }
-        scheduleSave()
+        guard let section = section(of: tab) else { return }
+        if section == .unpinned { pinToSpace(tab) } else { unpin(tab) }
     }
 
+    /// "Move to Space". Not for a favorite, which every space has already.
     func move(_ tab: Tab, to space: Space) {
         guard let from = self.space(containing: tab), from.id != space.id else { return }
-        from.pinnedTabs.removeAll { $0.id == tab.id }
-        from.tabs.removeAll { $0.id == tab.id }
-        if from.selectedTabID == tab.id { from.selectedTabID = from.allTabs.first?.id }
-        // Profiles differ per space; a web view can't change data stores, so the tab is recreated
-        // in the new one with its back/forward history.
-        let record = tab.record
-        let moved = Tab(
-            profileID: space.profileID, url: record.url, title: record.title,
-            lastActiveAt: record.lastActiveAt, interactionState: record.interactionState, history: record.history
-        )
+        let wasPinnedToSpace = from.isPinnedToSpace(tab)
+        from.detach(tab)
+        if from.selectedTabID == tab.id { from.selectedTabID = tabs(in: from).first?.id }
+        // Profiles differ per space; a page can't change profiles, so the tab is recreated in the
+        // new one with its back/forward history.
+        let moved = Tab(record: tab.record, profileID: space.profileID)
         moved.favicon = tab.favicon
         moved.owner = self
-        emit(.closed(tab))
         tab.suspend()
-        space.tabs.insert(moved, at: 0)
+        // A tab pinned to its space stays pinned in the new one, with its pinned page. Its folder
+        // stays behind: the other space has folders of its own.
+        if wasPinnedToSpace {
+            space.pinnedItems.append(.tab(moved))
+        } else {
+            moved.pinnedPage = nil
+            space.tabs.insert(moved, at: 0)
+        }
         // A space with nothing selected would show an empty page area when switched to.
         if space.selectedTabID == nil { space.selectedTabID = moved.id }
-        emit(.opened(moved))
         scheduleSave()
     }
 
-    func moveTabs(in space: Space, pinned: Bool, from source: IndexSet, to destination: Int) {
-        if pinned {
-            space.pinnedTabs.move(fromOffsets: source, toOffset: destination)
-        } else {
+    /// Reorders the favorites (`space` nil) or a space's regular tabs.
+    func moveTabs(in space: Space?, from source: IndexSet, to destination: Int) {
+        if let space {
             space.tabs.move(fromOffsets: source, toOffset: destination)
+        } else {
+            favorites.move(fromOffsets: source, toOffset: destination)
         }
         scheduleSave()
     }
 
     func selectTab(at index: Int) {
-        let tabs = activeSpace.allTabs
+        let tabs = tabs(in: activeSpace)
         guard !tabs.isEmpty else { return }
         select(index < 0 || index >= tabs.count ? tabs[tabs.count - 1] : tabs[index])
     }
 
     func selectAdjacentTab(offset: Int) {
-        let tabs = activeSpace.allTabs
+        let tabs = tabs(in: activeSpace)
         guard !tabs.isEmpty else { return }
         let current = tabs.firstIndex { $0.id == activeSpace.selectedTabID } ?? 0
         select(tabs[(current + offset + tabs.count) % tabs.count])
@@ -369,11 +355,9 @@ final class BrowserStore {
     /// Called by tabs after each finished navigation.
     func didFinishNavigation(in tab: Tab) {
         if !isPrivate, let url = tab.url { HistoryStore.shared.record(url: url, title: tab.title, profileID: tab.profileID) }
+        // A tab pinned while its page was still loading has the page's real title by now.
+        if let pinned = tab.pinnedPage, pinned.matches(tab.url), !tab.title.isEmpty { tab.pinnedPage?.title = tab.title }
         scheduleSave()
-    }
-
-    func emit(_ event: TabEvent) {
-        for observer in tabEventObservers { observer(event) }
     }
 
     func insert(_ tab: Tab, into space: Space, after anchor: Tab?) {
@@ -394,24 +378,17 @@ final class BrowserStore {
     /// Called when the private window closes: drops every tab and the in-memory cookies and site data.
     func endPrivateSession() {
         guard isPrivate else { return }
-        for tab in spaces.flatMap(\.allTabs) {
-            emit(.closed(tab))
-            tab.suspend()
+        for tab in allTabs {
+                tab.suspend()
         }
         let (profile, space) = BrowserStore.makePrivateSession()
         profiles = [profile]
         spaces = [space]
+        favorites = []
         activeSpaceID = space.id
         recentlyClosed = []
-        dataStores = [:]
         findBar = FindBarState()
         DownloadManager.shared.forgetPrivateDownloads()
         ChromiumRuntime.forgetPrivateData()
     }
-}
-
-enum TabEvent {
-    case opened(Tab)
-    case closed(Tab)
-    case activated(Tab, previous: Tab?)
 }

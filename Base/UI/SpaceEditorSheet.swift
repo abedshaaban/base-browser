@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum SpaceEditorRequest: Hashable {
@@ -58,13 +59,6 @@ private struct SpaceEditorCard: View {
 
     private enum Field { case name, profile }
 
-    static let icons = [
-        "circle.fill", "house.fill", "briefcase.fill", "star.fill", "heart.fill", "bolt.fill",
-        "flame.fill", "leaf.fill", "moon.fill", "sun.max.fill", "cloud.fill", "book.fill",
-        "graduationcap.fill", "hammer.fill", "paintbrush.fill", "gamecontroller.fill", "music.note", "film.fill",
-        "cart.fill", "airplane", "globe", "terminal.fill", "chevron.left.forwardslash.chevron.right", "person.fill",
-    ]
-
     init(request: SpaceEditorRequest, store: BrowserStore) {
         self.request = request
         self.store = store
@@ -74,7 +68,7 @@ private struct SpaceEditorCard: View {
             let usedIcons = Set(store.spaces.map(\.icon))
             _draft = State(initialValue: SpaceDraft(
                 name: "",
-                icon: Self.icons.first { !usedIcons.contains($0) } ?? "circle.fill",
+                icon: SpaceIconPicker.symbols.first { !usedIcons.contains($0) } ?? "circle.fill",
                 colorHex: SpacePalette.colors[store.spaces.count % SpacePalette.colors.count],
                 profileID: store.activeSpace.profileID
             ))
@@ -115,7 +109,7 @@ private struct SpaceEditorCard: View {
                 .fill(LinearGradient(colors: [color, color.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .frame(width: 64, height: 64)
                 .overlay {
-                    Image(systemName: draft.icon)
+                    SpaceIconView(icon: draft.icon)
                         .font(.system(size: 26, weight: .semibold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
@@ -162,11 +156,7 @@ private struct SpaceEditorCard: View {
     }
 
     private var iconGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
-            ForEach(Self.icons, id: \.self) { icon in
-                IconCell(icon: icon, isSelected: draft.icon == icon, color: color) { draft.icon = icon }
-            }
-        }
+        SpaceIconPicker(icon: $draft.icon, color: color, onSubmit: commit)
     }
 
     @ViewBuilder
@@ -267,32 +257,5 @@ private struct SpaceEditorCard: View {
             store.deleteSpace(space)
         }
         store.dismissSpaceEditor()
-    }
-}
-
-private struct IconCell: View {
-    let icon: String
-    let isSelected: Bool
-    let color: Color
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isSelected ? AnyShapeStyle(color) : AnyShapeStyle(.secondary))
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(
-                    RoundedRectangle(cornerRadius: 9)
-                        .fill(isSelected ? color.opacity(0.18) : .primary.opacity(isHovered ? 0.07 : 0))
-                )
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(isSelected ? 0.5 : 0), lineWidth: 1.5))
-                .contentShape(RoundedRectangle(cornerRadius: 9))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .animation(.snappy(duration: 0.15), value: isSelected)
     }
 }

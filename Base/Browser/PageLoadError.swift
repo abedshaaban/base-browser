@@ -1,7 +1,7 @@
 import Foundation
 
 /// Why a page could not be shown, in words a person can act on.
-/// Built from the error WebKit reports; shown by `ErrorPageView` over the web view.
+/// Built from the error Chromium reports (see `ChromiumLoadFailure`); shown by `ErrorPageView` over the page.
 struct PageLoadError: Equatable {
     enum Kind: Equatable {
         case offline, hostNotFound, cannotConnect, timedOut, insecure, invalidAddress, tooManyRedirects, fileMissing, crashed, other
@@ -31,8 +31,6 @@ struct PageLoadError: Equatable {
     init?(error: any Error, url fallbackURL: URL?) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return nil }
-        // 102: frame load interrupted (download, or we cancelled the navigation). 204: handed to a media plug-in.
-        if error.domain == "WebKitErrorDomain", [102, 204].contains(error.code) { return nil }
 
         let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? fallbackURL
         let host = url?.host() ?? "the site"
@@ -90,7 +88,7 @@ struct PageLoadError: Equatable {
         }
     }
 
-    /// The page's web content process died (out of memory, WebKit bug).
+    /// The page's process died (out of memory, a Chromium bug).
     static func crashed(url: URL?) -> PageLoadError {
         PageLoadError(
             kind: .crashed, url: url, title: "This page stopped working",

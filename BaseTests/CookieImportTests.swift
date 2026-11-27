@@ -69,22 +69,26 @@ struct CookieImportTests {
         #expect(DomainFilter("  ").matches(cookie("anything.org")))
     }
 
-    @Test func httpCookieConversion() throws {
+    @Test func chromiumCookieConversion() throws {
         let expiry = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 + 30 * 86_400).rounded())
         let source = ImportedCookie(name: "sid", value: "42", domain: ".example.com", path: "/app", expires: expiry,
                                     isSecure: true, isHTTPOnly: true, sameSite: .lax)
-        let cookie = try #require(source.httpCookie)
+        let cookie = CookieImporter.chromiumCookie(source)
+        #expect(cookie.name == "sid" && cookie.value == "42")
         #expect(cookie.domain == ".example.com")
         #expect(cookie.path == "/app")
         #expect(cookie.isSecure)
         #expect(cookie.isHTTPOnly)
-        #expect(cookie.sameSitePolicy == .sameSiteLax)
-        #expect(abs((cookie.expiresDate ?? .distantPast).timeIntervalSince(expiry)) < 1)
-        #expect(!cookie.isSessionOnly)
+        #expect(cookie.sameSite == 2)
+        #expect(cookie.expires == expiry)
 
-        let session = try #require(ImportedCookie(name: "a", value: "b", domain: "host.com", path: "", isSecure: false, isHTTPOnly: false).httpCookie)
-        #expect(session.isSessionOnly)
+        let session = CookieImporter.chromiumCookie(ImportedCookie(name: "a", value: "b", domain: "host.com", path: "", isSecure: false, isHTTPOnly: false))
+        #expect(session.expires == nil)
         #expect(session.path == "/")
+        #expect(session.sameSite == 0)
+        // Chromium only takes "send everywhere" together with Secure.
+        let insecureNone = ImportedCookie(name: "a", value: "b", domain: "host.com", path: "/", isSecure: false, isHTTPOnly: false, sameSite: .none)
+        #expect(CookieImporter.chromiumCookie(insecureNone).sameSite == 0)
     }
 
     // MARK: Chromium SQLite reader

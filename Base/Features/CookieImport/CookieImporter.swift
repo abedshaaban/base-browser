@@ -1,5 +1,4 @@
 import Foundation
-import WebKit
 
 nonisolated struct CookieImportSummary: Sendable {
     var imported = 0
@@ -53,19 +52,8 @@ nonisolated enum CookieImporter {
         }
     }
 
-    /// Imports `source` into `dataStore`, reporting progress in 0...1.
-    @MainActor
-    static func run(
-        _ source: CookieSource,
-        filter: DomainFilter,
-        into dataStore: WKWebsiteDataStore,
-        progress: (Double) -> Void
-    ) async throws -> CookieImportSummary {
-        let result = try await read(source)
-        return await install(result, filter: filter, into: dataStore, progress: progress)
-    }
-
-    /// Imports `source` into a Chromium profile (`profilePath` nil for the private one).
+    /// Imports `source` into a Chromium profile (`profilePath` nil for the private one), reporting
+    /// progress in 0...1.
     @MainActor
     static func run(
         _ source: CookieSource,
@@ -98,26 +86,6 @@ nonisolated enum CookieImporter {
         case .unspecified: result.sameSite = 0
         }
         return result
-    }
-
-    @MainActor
-    static func install(
-        _ result: CookieReadResult,
-        filter: DomainFilter,
-        into dataStore: WKWebsiteDataStore,
-        now: Date = .now,
-        progress: (Double) -> Void
-    ) async -> CookieImportSummary {
-        let store = dataStore.httpCookieStore
-        return await install(result, filter: filter, now: now, progress: progress) { cookies in
-            var stored = IndexSet()
-            for (index, cookie) in cookies.enumerated() {
-                guard let httpCookie = cookie.httpCookie else { continue }
-                await store.setCookie(httpCookie)
-                stored.insert(index)
-            }
-            return stored
-        }
     }
 
     @MainActor

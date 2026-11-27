@@ -1,7 +1,6 @@
 import AppKit
 
-/// The page's context menu when Chromium is the engine. Chromium reports what was clicked and Base
-/// builds the whole menu; with WebKit, Base adjusts the menu WebKit made.
+/// The page's context menu, built from what Chromium reports was clicked.
 extension PageContextMenu {
     func chromiumMenu(for info: ChromiumContextInfo, page: ChromiumPage) -> NSMenu {
         let menu = NSMenu()

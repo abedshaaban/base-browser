@@ -37,7 +37,7 @@ extension BrowserStore {
     /// Hands the session to the background writer; encoding and disk work stay off the main thread.
     private func autosave() {
         saveDeadline = nil
-        sessionWriter.write(snapshot(fresh: false))
+        sessionWriter.write(snapshot)
     }
 
     /// Saves and waits for the file to be written. Used when quitting (and by tests).
@@ -45,30 +45,71 @@ extension BrowserStore {
         guard !isPrivate else { return }
         saveTask?.cancel()
         saveDeadline = nil
-        sessionWriter.writeAndWait(snapshot(fresh: true))
+        sessionWriter.writeAndWait(snapshot)
     }
 
-    /// `fresh: false` lets background tabs that haven't navigated reuse their last saved state.
-    private func snapshot(fresh: Bool) -> AppStateRecord {
-        let visibleID = selectedTab?.id
-        return AppStateRecord(
-            profiles: profiles,
-            spaces: spaces.map { fresh ? $0.record : $0.recordForAutosave(visibleTabID: visibleID) },
-            activeSpaceID: activeSpaceID,
-            recentlyClosed: recentlyClosed
+    private var snapshot: AppStateRecord {
+        AppStateRecord(
+            profiles: profiles, spaces: spaces.map(\.record), activeSpaceID: activeSpaceID, recentlyClosed: recentlyClosed,
+            favorites: favorites.map { $0.record(in: nil) }
         )
     }
 
-    static func makeSpace(from record: SpaceRecord) -> Space {
+    /// Files saved while every space had a favorites grid of its own get the one grid all spaces now
+    /// share: each space's favorites in turn, in the order of the spaces. Each keeps the profile of
+    /// the space it was in, so it stays signed in. A page that was a favorite more than once (often
+    /// the same site pinned in two spaces) is kept the first time only, and a space that was showing
+    /// a copy left out shows the one kept.
+    static func gatheringFavorites(_ state: AppStateRecord) -> AppStateRecord {
+        guard state.favorites == nil else { return state }
+        var state = state
+        var favorites: [TabRecord] = []
+        var keptForAddress: [URL: UUID] = [:]
+        var replacement: [UUID: UUID] = [:]
+        for index in state.spaces.indices {
+            for var record in state.spaces[index].pinned {
+                if let url = record.url {
+                    if let kept = keptForAddress[url] {
+                        replacement[record.id] = kept
+                        continue
+                    }
+                    keptForAddress[url] = record.id
+                }
+                record.profileID = state.spaces[index].profileID
+                favorites.append(record)
+            }
+            state.spaces[index].pinned = []
+        }
+        for index in state.spaces.indices {
+            if let id = state.spaces[index].selectedTabID, let kept = replacement[id] { state.spaces[index].selectedTabID = kept }
+        }
+        state.favorites = favorites
+        return state
+    }
+
+    /// A tab from the session file, in the profile its record names if that is one of `profiles`,
+    /// else in `profileID` (its space's).
+    static func makeTab(from record: TabRecord, profileID: UUID, profiles: Set<UUID>) -> Tab {
+        let saved = record.profileID.flatMap { profiles.contains($0) ? $0 : nil }
+        return Tab(record: record, profileID: saved ?? profileID)
+    }
+
+    static func makeSpace(from record: SpaceRecord, profiles: Set<UUID>) -> Space {
         func tab(_ r: TabRecord) -> Tab {
-            Tab(
-                id: r.id, profileID: record.profileID, url: r.url, title: r.title, lastActiveAt: r.lastActiveAt,
-                interactionState: r.interactionState, history: r.history
-            )
+            makeTab(from: r, profileID: record.profileID, profiles: profiles)
+        }
+        func item(_ r: PinnedItemRecord) -> PinnedItem {
+            switch r {
+            case .tab(let t):
+                return .tab(tab(t))
+            case .folder(let f):
+                return .folder(PinnedFolder(id: f.id, name: f.name, isCollapsed: f.isCollapsed, children: f.children.map(item)))
+            }
         }
         return Space(
             id: record.id, name: record.name, icon: record.icon, colorHex: record.colorHex, profileID: record.profileID,
-            pinnedTabs: record.pinned.map(tab), tabs: record.tabs.map(tab), selectedTabID: record.selectedTabID
+            pinnedItems: (record.pinnedItems ?? []).map(item), isPinnedListCollapsed: record.isPinnedListCollapsed ?? false,
+            tabs: record.tabs.map(tab), selectedTabID: record.selectedTabID
         )
     }
 }

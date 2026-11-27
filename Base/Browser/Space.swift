@@ -1,8 +1,10 @@
 import Foundation
 import Observation
 
-/// A space: its own set of pinned + regular tabs, a color/icon, and a profile
-/// (cookie/storage jar). Regular tabs are ordered newest-first, like Arc.
+/// A space: its own tabs, a color/icon, and a profile (cookie/storage jar). Under the favorites grid
+/// that every space shares (`BrowserStore.favorites`), its tabs sit in two places: the pinned list
+/// with its folders (`pinnedItems`, "Pin to Space", see PinnedItems.swift), and the regular tabs,
+/// which are ordered newest-first, like Arc.
 @Observable
 final class Space: Identifiable {
     let id: UUID
@@ -10,8 +12,13 @@ final class Space: Identifiable {
     var icon: String
     var colorHex: String
     var profileID: UUID
-    var pinnedTabs: [Tab]
+    /// The tabs and folders pinned to the space, listed as rows between its name and "New Tab".
+    /// They are never archived, and their × puts the page away instead of closing them.
+    var pinnedItems: [PinnedItem]
+    /// Folds the pinned list away under the space's name, the way a folder folds its tabs away.
+    var isPinnedListCollapsed: Bool
     var tabs: [Tab]
+    /// The tab showing while this space is active: one of its own, or a favorite.
     var selectedTabID: UUID?
 
     init(
@@ -20,7 +27,8 @@ final class Space: Identifiable {
         icon: String = "circle.fill",
         colorHex: String = SpacePalette.colors[0],
         profileID: UUID,
-        pinnedTabs: [Tab] = [],
+        pinnedItems: [PinnedItem] = [],
+        isPinnedListCollapsed: Bool = false,
         tabs: [Tab] = [],
         selectedTabID: UUID? = nil
     ) {
@@ -29,36 +37,32 @@ final class Space: Identifiable {
         self.icon = icon
         self.colorHex = colorHex
         self.profileID = profileID
-        self.pinnedTabs = pinnedTabs
+        self.pinnedItems = pinnedItems
+        self.isPinnedListCollapsed = isPinnedListCollapsed
         self.tabs = tabs
         self.selectedTabID = selectedTabID
     }
 
-    var allTabs: [Tab] { pinnedTabs + tabs }
+    /// The space's own tabs in sidebar order: the pinned list (folders included), then regular tabs.
+    /// Favorites aren't among them; `BrowserStore.tabs(in:)` puts them in front.
+    var allTabs: [Tab] { pinnedListTabs + tabs }
 
-    // These run in view bodies and on every store change, so they search in place instead of
-    // building `allTabs` each time.
-    var selectedTab: Tab? {
-        guard let selectedTabID else { return nil }
-        return pinnedTabs.first { $0.id == selectedTabID } ?? tabs.first { $0.id == selectedTabID }
+    /// Finds one of the space's own tabs. This runs in view bodies and on every store change, so it
+    /// searches in place instead of building `allTabs`.
+    func tab(id: UUID) -> Tab? {
+        tabs.first { $0.id == id } ?? pinnedListTab(id: id)
     }
 
-    func contains(_ tab: Tab) -> Bool { isPinned(tab) || tabs.contains { $0.id == tab.id } }
-    func isPinned(_ tab: Tab) -> Bool { pinnedTabs.contains { $0.id == tab.id } }
+    func contains(_ tab: Tab) -> Bool {
+        self.tab(id: tab.id) != nil
+    }
 
     var record: SpaceRecord {
         SpaceRecord(
             id: id, name: name, icon: icon, colorHex: colorHex, profileID: profileID,
-            pinned: pinnedTabs.map(\.record), tabs: tabs.map(\.record), selectedTabID: selectedTabID
-        )
-    }
-
-    /// For periodic saves: only the tab on screen has its state read fresh.
-    func recordForAutosave(visibleTabID: UUID?) -> SpaceRecord {
-        func record(_ tab: Tab) -> TabRecord { tab.recordForAutosave(isVisible: tab.id == visibleTabID) }
-        return SpaceRecord(
-            id: id, name: name, icon: icon, colorHex: colorHex, profileID: profileID,
-            pinned: pinnedTabs.map(record), tabs: tabs.map(record), selectedTabID: selectedTabID
+            tabs: tabs.map { $0.record(in: profileID) }, selectedTabID: selectedTabID,
+            pinnedItems: pinnedItems.map { $0.record(in: profileID) },
+            isPinnedListCollapsed: isPinnedListCollapsed ? true : nil
         )
     }
 }

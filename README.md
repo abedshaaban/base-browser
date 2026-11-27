@@ -3,12 +3,11 @@
 A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-bar layout, no AI bloat.
 
 - Swift + SwiftUI/AppKit, macOS 15.4+ on Apple silicon
-- Pages are drawn by Chromium (through CEF, the Chromium Embedded Framework), built into the app. WebKit, the
-  engine that comes with macOS, is still there as a choice — see [Page engine](#page-engine)
+- Pages are drawn by Chromium (through CEF, the Chromium Embedded Framework), built into the app — see
+  [Page engine](#page-engine)
 - Spaces with isolated profiles: each profile has its own cookies, logins and site data
 - Private window (⇧⌘P): no history, nothing saved, cookies dropped when it closes
 - Idle tabs can be suspended (page discarded, history kept) to save memory
-- Web extensions via `WKWebExtensionController` (WebKit engine only)
 - Bookmarks: ⇧⌘D to keep a page, ⌥⌘B for the list, the Bookmarks menu, and matches in the command bar
 - Setup assistant on first launch (Base → Set Up Base… to run it again)
 - Import bookmarks, history and cookies from Chrome, Arc, Dia, Brave, Edge, Firefox, Safari and others
@@ -18,7 +17,8 @@ A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-
 - Error pages for failed loads and crashed pages, HTTP sign-in and JavaScript prompts, link preview on hover
 - Right-click menus: open links in a new tab, background tab, another space or a private window; download links, images and video; save page (⌥⌘S), print, view source; close other tabs
 - Keyboard shortcuts you can change: Settings → Shortcuts (or Base → Keyboard Shortcuts…)
-- Web Inspector with a DevTools-style look, docked to the right: ⌥⌘I, Inspect Element ⌥⌘C, Console ⌥⌘J (Develop menu; the look can be switched off there)
+- Chromium's developer tools, docked to the right or bottom: ⌥⌘I, Inspect Element ⌥⌘C, Console ⌥⌘J (Develop menu)
+- Chrome extensions, partly: see [Extensions](#extensions)
 
 ## Safety
 
@@ -34,27 +34,35 @@ A fast, simple, native macOS browser inspired by Arc — spaces, sidebar or top-
 
 ## Page engine
 
-Base has two engines and uses one of them for a whole run:
+Pages are drawn by Chromium, built into the app, so it is only as new as your build of Base: see
+[Keeping Chromium up to date](#keeping-chromium-up-to-date). Cookies, logins and other site data live in
+`~/Library/Application Support/Base/Chromium`, one folder per profile. If Chromium can't start (for example a build
+without the framework), Base says so and quits. The unit tests never start it.
 
-- **Chromium** (the default) runs sites the way Chrome does. It is part of the app, so it is only as new as your
-  build of Base: see [Keeping Chromium up to date](#keeping-chromium-up-to-date).
-- **WebKit (Safari engine)** is part of macOS and is updated by macOS. Extensions work with it; some sites made
-  for Chrome don't behave as well.
+## Extensions
 
-Choose in Settings → General → Page engine. The change applies after restarting Base (there is a Restart Now button
-next to it), and the same place shows which engine and version is running. For a single run, `BASE_ENGINE=webkit`
-or `BASE_ENGINE=chromium` in the environment wins over the setting. If Chromium can't start, Base opens with WebKit
-for that run and says so in Settings. The unit tests always run on WebKit and never start Chromium.
+Chrome extensions run in Chromium, with partial support. Add them in Settings → Extensions (or the Extensions menu)
+from the Chrome Web Store (a link or the 32-letter ID), a .zip or .crx file, or an unpacked folder. Base asks first,
+listing the permissions and sites the extension wants. A .zip or .crx package is refused when it contains links to
+other places on the Mac or unpacks to an absurd size.
 
-Tabs, spaces, history, bookmarks and settings are Base's own and are the same on both engines. Cookies, logins and
-other site data are kept by the engine (Chromium's are in `~/Library/Application Support/Base/Chromium`), so
-after switching you are signed out of sites until you sign in again or switch back.
+- Files live in `~/Library/Application Support/Base/Extensions`, one folder per extension, listed in `registry.json`.
+  A package's own key is written into its manifest, so an extension from the Web Store keeps its Web Store ID.
+- Chromium only takes extensions in as it starts, so adding, removing, turning on or turning off an extension
+  applies after a restart; Settings says when one is needed and has a Restart button.
+- Extensions run in every space's profile, each with its own extension storage, and never in private windows.
+- Content scripts, background service workers, storage, messaging and request blocking (declarativeNetRequest)
+  work. Each extension with a toolbar button gets one next to the address field: a click opens its pop-up, sized to
+  its content as in Chrome; right-click for Options, Manage Extensions… and Remove…. Links from a pop-up open as tabs.
+- Extensions can't see Base's tabs or windows (`chrome.tabs.query` and `chrome.windows.getAll` find none), so ones
+  that need to know which tab is open, like most password managers, don't fully work. A button without a pop-up
+  can't be clicked through to the extension, and badges and changing icons aren't shown.
 
 <!-- KNOWN-LIMITATIONS: this list is finalised once the Chromium work is complete. -->
-### Known limitations of the Chromium engine
+### Known limitations
 
-- Extensions are not available; Settings → Extensions and the Extensions menu say so. They need the WebKit engine.
-- Back/forward history of a tab is not yet restored after restarting Base (being worked on).
+- Extensions are only partly supported: see [Extensions](#extensions).
+- After a restart, Back and Forward reload the saved pages; their scroll position and form contents don't come back.
 - Chromium would normally encrypt its cookie file with a key in the keychain. Because Base is not signed with a
   Developer ID, it uses a fixed key instead, so those cookies are protected by file permissions only.
 - Apple silicon only: the Chromium that is fetched is the arm64 build.
@@ -88,8 +96,8 @@ JavaScript needs. Each file in `ChromiumHelper/` and `Base/Resources/Base.entitl
 
 ### Keeping Chromium up to date
 
-With WebKit, macOS updates the engine for you. With Chromium nobody does: security fixes come out about once a
-week, and they reach Base only when you move it to a newer build. Do this regularly.
+Nobody updates Chromium for you: security fixes come out about once a week, and they reach Base only when you move
+it to a newer build. Do this regularly.
 
 ```sh
 make cef-latest    # prints the newest stable build as VERSION= and SHA1= lines
@@ -112,8 +120,7 @@ BASE_SUPPORT_DIR=/tmp/base-scratch build/Build/Products/Debug/Base.app/Contents/
 ```
 
 This runs against a scratch profile in that folder: its own session and history, with Chromium's cookies and site
-data in a `Chromium` folder inside it (on the WebKit engine, cookies are kept in memory only). Add
-`BASE_ENGINE=webkit` or `BASE_ENGINE=chromium` in front to pick the engine for that run.
+data in a `Chromium` folder inside it.
 
 ## Staying green
 
@@ -130,12 +137,12 @@ Compiler warnings fail the build (deprecations excepted), and a failing test sto
 
 Tests live in `BaseTests/` and cover the tab/space/profile engine, session persistence, private browsing,
 address-bar input, history search, the command bar, error pages, external-link handling, zoom, download naming,
-context menus, keyboard shortcuts, bookmarks, the importers (bookmarks, history and cookies), and the safety rules
+context menus, keyboard shortcuts, bookmarks, extensions (IDs, packages, the list Chromium loads), the importers (bookmarks, history and cookies), and the safety rules
 above (`NavigationSafetyTests`, `DataSafetyTests`). Two rules keep them safe and fast:
 
-- Tests never create a web view or touch the network. Build stores with `TestSupport.makeStore()`.
+- Tests never start Chromium (tabs stay without a page) or touch the network. Build stores with `TestSupport.makeStore()`.
 - All on-disk paths go through `AppPaths`, which redirects to a temporary directory under tests, so a test run
-  never reads or writes your real tabs, history or extensions.
+  never reads or writes your real tabs, history, bookmarks or extensions.
 
 `PersistenceTests.stateFileFromVersion010StillLoads` pins the saved-session format. If a change makes it fail,
 add a migration rather than editing the fixture — otherwise existing users lose their tabs on update.

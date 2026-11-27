@@ -24,26 +24,6 @@ nonisolated struct ImportedCookie: Sendable, Hashable {
         guard let expires else { return false }
         return expires <= now
     }
-
-    /// Converts to an `HTTPCookie` suitable for `WKHTTPCookieStore`.
-    var httpCookie: HTTPCookie? {
-        var properties: [HTTPCookiePropertyKey: Any] = [
-            .name: name,
-            .value: value,
-            .domain: domain,
-            .path: path.isEmpty ? "/" : path,
-            .version: "0",
-        ]
-        if let expires { properties[.expires] = expires } else { properties[.discard] = "TRUE" }
-        if isSecure { properties[.secure] = "TRUE" }
-        if isHTTPOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
-        switch sameSite {
-        case .lax: properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
-        case .strict: properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
-        case .none, .unspecified: break
-        }
-        return HTTPCookie(properties: properties)
-    }
 }
 
 /// Result of reading a cookie database.

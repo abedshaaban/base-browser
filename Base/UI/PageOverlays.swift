@@ -43,18 +43,13 @@ struct ErrorPageView: View {
         .background(.background)
     }
 
-    /// WebKit keeps showing the page a failed navigation set out from, so that page is still there
-    /// under this one. Chromium has already put the failure in its place: the page to return to is
-    /// then one step back in the tab's history.
+    /// Chromium has already put the failure in place of the page the navigation set out from: the
+    /// page to return to is one step back in the tab's history.
     private var hasPageToReturnTo: Bool {
-        tab.page != nil ? tab.canGoBack : tab.webView?.url != nil
+        tab.page != nil && tab.canGoBack
     }
 
     private func returnToPage() {
-        guard tab.page != nil else {
-            tab.dismissError()
-            return
-        }
         tab.loadError = nil
         tab.goBack()
     }

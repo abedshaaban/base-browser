@@ -5,7 +5,6 @@ struct GeneralSettingsView: View {
     @AppStorage(DefaultsKey.searchEngine) private var searchEngine = SearchEngine.google.rawValue
     @AppStorage(DefaultsKey.suspendAfterMinutes) private var suspendAfterMinutes = 0
     @AppStorage(DefaultsKey.archiveAfterHours) private var archiveAfterHours = 12
-    @AppStorage(PageEngine.defaultsKey) private var chosenEngine = PageEngine.standard.rawValue
     @State private var isDefaultBrowser = false
 
     var body: some View {
@@ -63,35 +62,14 @@ struct GeneralSettingsView: View {
         .onAppear { isDefaultBrowser = store.isDefaultBrowser }
     }
 
-    /// The engine is fixed for as long as Base runs, so this shows both what is chosen and what is
-    /// running, and offers the restart that brings the two together.
+    /// Chromium is part of the app, so its version is the one this build of Base came with.
     private var engineSection: some View {
         Section {
-            Picker("Page engine", selection: $chosenEngine) {
-                ForEach(PageEngine.allCases) { Text($0.title).tag($0.rawValue) }
-            }
-            LabeledContent("Running now", value: "\(PageEngine.current.title) \(PageEngine.current.version)")
-            if let notice = engineNotice {
-                LabeledContent {
-                    if notice.offersRestart { Button("Restart Now") { Relaunch.restart() } }
-                } label: {
-                    Label(notice.text, systemImage: "exclamationmark.circle")
-                }
-            }
+            LabeledContent("Page engine", value: PageEngine.version)
         } footer: {
-            Text(PageEngine.allCases.map(\.tradeOff).joined(separator: "\n") + "\nA change applies after restarting Base.")
+            Text("Chromium’s security fixes reach Base with a new build of Base.")
                 .foregroundStyle(.secondary)
                 .font(.caption)
         }
-    }
-
-    private var engineNotice: (text: String, offersRestart: Bool)? {
-        let chosen = PageEngine(rawValue: chosenEngine) ?? PageEngine.standard
-        guard chosen != PageEngine.current else { return nil }
-        // Restarting wouldn't help with a Chromium that can't start; say what happened instead.
-        if chosen == .chromium, PageEngine.chromiumFailedToStart {
-            return ("Chromium couldn’t start, so Base is using WebKit for now.", false)
-        }
-        return ("Restart Base to switch to \(chosen.title).", true)
     }
 }

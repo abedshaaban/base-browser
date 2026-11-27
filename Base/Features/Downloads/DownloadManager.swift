@@ -1,11 +1,9 @@
 import AppKit
 import Observation
-import os
-import WebKit
 
 /// Saves downloads into ~/Downloads and tracks their progress for the downloads popover.
 @Observable
-final class DownloadManager: NSObject, WKDownloadDelegate, ChromiumDownloadDelegate {
+final class DownloadManager: NSObject, ChromiumDownloadDelegate {
     static let shared = DownloadManager()
 
     struct Item: Identifiable, Equatable {
@@ -33,22 +31,12 @@ final class DownloadManager: NSObject, WKDownloadDelegate, ChromiumDownloadDeleg
     /// Bumped to ask the toolbar button to open its popover (a download started, or the menu item was chosen).
     private(set) var revealRequest = 0
 
-    @ObservationIgnored private var downloads: [UUID: WKDownload] = [:]
-    @ObservationIgnored private var itemIDs: [ObjectIdentifier: UUID] = [:]
-    @ObservationIgnored private var observations: [UUID: NSKeyValueObservation] = [:]
-    @ObservationIgnored private var privateDownloads: Set<ObjectIdentifier> = []
-
     var activeItems: [Item] { items.filter(\.isActive) }
 
     /// Average progress of the downloads still running, or nil when idle.
     var overallProgress: Double? {
         let active = activeItems
         return active.isEmpty ? nil : active.map(\.progress).reduce(0, +) / Double(active.count)
-    }
-
-    func track(_ download: WKDownload, isPrivate: Bool = false) {
-        download.delegate = self
-        if isPrivate { privateDownloads.insert(ObjectIdentifier(download)) }
     }
 
     // MARK: Actions
@@ -62,15 +50,9 @@ final class DownloadManager: NSObject, WKDownloadDelegate, ChromiumDownloadDeleg
     }
 
     func cancel(_ item: Item) {
-        if let identifier = chromiumDownloads[item.id] {
-            ChromiumRuntime.cancelDownload(identifier)
-            finish(item.id, state: .cancelled)
-            return
-        }
-        guard let download = downloads[item.id] else { return }
-        download.cancel { _ in }
+        guard let identifier = chromiumDownloads[item.id] else { return }
+        ChromiumRuntime.cancelDownload(identifier)
         finish(item.id, state: .cancelled)
-        try? FileManager.default.removeItem(at: item.destination)
     }
 
     func open(_ item: Item) {
@@ -94,52 +76,6 @@ final class DownloadManager: NSObject, WKDownloadDelegate, ChromiumDownloadDeleg
 
     func cancelAll() {
         activeItems.forEach(cancel)
-    }
-
-    // MARK: WKDownloadDelegate
-
-    func download(
-        _ download: WKDownload,
-        decideDestinationUsing response: URLResponse,
-        suggestedFilename: String
-    ) async -> URL? {
-        let destination = freeDestination(for: suggestedFilename)
-        let item = Item(
-            filename: destination.lastPathComponent, destination: destination, sourceHost: response.url?.host(), sourceURL: response.url,
-            isPrivate: privateDownloads.remove(ObjectIdentifier(download)) != nil
-        )
-        let id = item.id
-        items.insert(item, at: 0)
-        downloads[id] = download
-        itemIDs[ObjectIdentifier(download)] = id
-        // A fast download reports progress far more often than the list can usefully redraw.
-        let reported = OSAllocatedUnfairLock(initialState: 0.0)
-        observations[id] = download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
-            let fraction = progress.fractionCompleted
-            let isWorthShowing = reported.withLock { last in
-                guard fraction - last >= Self.progressStep else { return false }
-                last = fraction
-                return true
-            }
-            guard isWorthShowing else { return }
-            Task { @MainActor in self?.update(id) { if $0.isActive { $0.progress = fraction } } }
-        }
-        revealRequest += 1
-        return destination
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let id = itemIDs[ObjectIdentifier(download)] else { return }
-        update(id) { $0.progress = 1 }
-        if let item = items.first(where: { $0.id == id }) { Self.quarantine(item.destination, source: item.sourceURL) }
-        finish(id, state: .finished)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        guard let id = itemIDs[ObjectIdentifier(download)] else { return }
-        // A cancel we started arrives here too; keep it marked as cancelled.
-        if items.first(where: { $0.id == id })?.state == .cancelled { return }
-        finish(id, state: .failed(error.localizedDescription))
     }
 
     nonisolated static let progressStep = 0.01
@@ -275,8 +211,6 @@ final class DownloadManager: NSObject, WKDownloadDelegate, ChromiumDownloadDeleg
     private func finish(_ id: UUID, state: Item.State) {
         chromiumDownloads[id] = nil
         update(id) { $0.state = state }
-        observations[id] = nil
-        if let download = downloads.removeValue(forKey: id) { itemIDs[ObjectIdentifier(download)] = nil }
     }
 
     private func update(_ id: UUID, _ change: (inout Item) -> Void) {

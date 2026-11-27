@@ -1,32 +1,4 @@
 import SwiftUI
-import WebKit
-
-/// Hosts the selected tab's WKWebView. Web views are owned by tabs and moved in/out of this container.
-struct WebViewContainer: NSViewRepresentable {
-    let webView: WKWebView
-
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        container.wantsLayer = true
-        return container
-    }
-
-    func updateNSView(_ container: NSView, context: Context) {
-        guard webView.superview !== container else { return }
-        for view in container.subviews {
-            // A docked inspector lives in this container too; close it with the tab it belongs to.
-            if let previous = view as? WKWebView { WebInspector.close(for: previous) }
-            view.removeFromSuperview()
-        }
-        webView.removeFromSuperview()
-        // Autoresizing (not constraints) so WebKit can resize the web view when it docks the Web Inspector beside it.
-        webView.translatesAutoresizingMaskIntoConstraints = true
-        webView.frame = container.bounds
-        webView.autoresizingMask = [.width, .height]
-        container.addSubview(webView)
-        DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }
-    }
-}
 
 /// Hosts the selected tab's Chromium page. Pages are owned by tabs and moved in and out of this container.
 struct ChromiumContainer: NSViewRepresentable {
@@ -174,7 +146,6 @@ final class DevToolsPlaceholder: NSView {
 }
 
 /// A tab's page with its developer tools docked beside or below it while they are open.
-/// Chromium only: WebKit docks its own inspector inside the web view's container.
 struct DevToolsSplit<Page: View>: View {
     let tab: Tab
     @ViewBuilder var page: Page
@@ -187,26 +158,22 @@ struct DevToolsSplit<Page: View>: View {
     @State private var sizeAtDragStart = 0.0
 
     var body: some View {
-        if PageEngine.current == .chromium {
-            GeometryReader { area in
-                // One layout type for both edges, so the page keeps its view when the tools move.
-                let stack = side == .right ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-                let available = side == .right ? area.size.width : area.size.height
-                let size = DevToolsDock.toolsSize(wanted: draggedSize ?? (side == .right ? width : height), available: available)
-                stack {
-                    page
-                    // A page that took the whole screen (a video) keeps it; its tools wait behind.
-                    if tab.hasDevTools, !store.isPageFullscreen, let tools = tab.page {
-                        divider(size: size, available: available)
-                        DevToolsContainer(page: tools, corners: roundedCorners, radius: cornerRadius,
-                                          isCovered: store.commandBar.isPresented || store.spaceEditor != nil)
-                            .id(tab.id)
-                            .frame(width: side == .right ? size : nil, height: side == .bottom ? size : nil)
-                    }
+        GeometryReader { area in
+            // One layout type for both edges, so the page keeps its view when the tools move.
+            let stack = side == .right ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let available = side == .right ? area.size.width : area.size.height
+            let size = DevToolsDock.toolsSize(wanted: draggedSize ?? (side == .right ? width : height), available: available)
+            stack {
+                page
+                // A page that took the whole screen (a video) keeps it; its tools wait behind.
+                if tab.hasDevTools, !store.isPageFullscreen, let tools = tab.page {
+                    divider(size: size, available: available)
+                    DevToolsContainer(page: tools, corners: roundedCorners, radius: cornerRadius,
+                                      isCovered: store.commandBar.isPresented || store.spaceEditor != nil)
+                        .id(tab.id)
+                        .frame(width: side == .right ? size : nil, height: side == .bottom ? size : nil)
                 }
             }
-        } else {
-            page
         }
     }
 
@@ -241,7 +208,7 @@ struct DevToolsSplit<Page: View>: View {
     }
 }
 
-/// The page area: the selected tab's web view, or an empty state.
+/// The page area: the selected tab's page, or an empty state.
 struct ContentArea: View {
     @Environment(BrowserStore.self) private var store
 
@@ -250,12 +217,8 @@ struct ContentArea: View {
             if let tab = store.selectedTab {
                 DevToolsSplit(tab: tab) {
                     ZStack {
-                        switch PageEngine.current {
-                        case .webKit:
-                            WebViewContainer(webView: store.webView(for: tab))
-                                .id(tab.id)
-                        case .chromium:
-                            ChromiumContainer(page: store.page(for: tab))
+                        if let page = store.page(for: tab) {
+                            ChromiumContainer(page: page)
                                 .id(tab.id)
                         }
                         if let error = tab.loadError {
@@ -283,7 +246,7 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: store.activeSpace.icon)
+            SpaceIconView(icon: store.activeSpace.icon)
                 .font(.system(size: 40))
                 .foregroundStyle(Color(hex: store.activeSpace.colorHex))
             Text(store.activeSpace.name).font(.title2.weight(.semibold))
@@ -297,6 +260,7 @@ struct EmptyStateView: View {
             }
             Button(["New Tab", ShortcutMap.current[.newTab]?.display].compactMap(\.self).joined(separator: "  ")) { store.presentCommandBarForNewTab() }
                 .buttonStyle(.borderless)
+                .pointerStyle(.link)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -4,41 +4,50 @@ import UniformTypeIdentifiers
 
 /// "Extensions" menu: manage + install.
 struct ExtensionCommands: Commands {
-    let store: BrowserStore
-
     var body: some Commands {
         CommandMenu("Extensions") {
-            // Extensions only load on WebKit; under Chromium the menu says so and offers no installs.
-            let isAvailable = PageEngine.current == .webKit
-            if !isAvailable { Text("Not Available with the Chromium Engine") }
-            SettingsLink { Text("Manage Extensions…") }
+            ManageExtensionsButton()
             Divider()
             Group {
-                Button("Install from Folder…") { ExtensionHost.shared.chooseFolderToInstall() }
-                Button("Install from File (.zip/.crx)…") { ExtensionHost.shared.chooseArchiveToInstall() }
                 Button("Add from Chrome Web Store…") { ExtensionHost.shared.promptForWebStoreInstall() }
+                Button("Add from File or Folder…") { ExtensionHost.shared.chooseFileOrFolderToInstall() }
             }
-            .disabled(!isAvailable)
+            .disabled(ExtensionHost.shared.isInstalling)
+            if ExtensionHost.shared.needsRestart {
+                Divider()
+                Button("Restart Base to Apply Changes") { Relaunch.restart() }
+            }
+        }
+    }
+}
+
+/// Opens Settings on the Extensions pane.
+private struct ManageExtensionsButton: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("Manage Extensions…") {
+            SettingsTab.extensions.select()
+            openSettings()
         }
     }
 }
 
 extension ExtensionHost {
-    func chooseFolderToInstall() {
+    /// One panel for both: an unpacked folder (with manifest.json in it), or a .zip / .crx package.
+    func chooseFileOrFolderToInstall() {
         let panel = NSOpenPanel()
-        panel.message = "Choose an unpacked extension folder (containing manifest.json)"
+        panel.message = "Choose a .zip or .crx extension package, or an unpacked extension folder (containing manifest.json)"
+        panel.prompt = "Add"
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        install(.folder(url), sourceDescription: url.path)
-    }
-
-    func chooseArchiveToInstall() {
-        let panel = NSOpenPanel()
-        panel.message = "Choose a .zip or .crx extension package"
+        panel.canChooseFiles = true
         panel.allowedContentTypes = [.zip] + [UTType(filenameExtension: "crx")].compactMap { $0 }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        install(.archive(url), sourceDescription: url.lastPathComponent)
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            install(.folder(url), sourceDescription: url.path)
+        } else {
+            install(.archive(url), sourceDescription: url.lastPathComponent)
+        }
     }
 
     /// Accepts a Web Store URL or a bare extension ID. Returns an error message for invalid input.

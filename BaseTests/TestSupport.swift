@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Base
 
-/// Shared fixtures. Every store built here lives in its own temporary directory,
-/// and no helper creates a web view, so the suite never touches the network.
+/// Shared fixtures. Every store built here lives in its own temporary directory, and Chromium
+/// doesn't run under tests (no tab gets a page), so the suite never touches the network.
 enum TestSupport {
     static func temporaryDirectory() -> URL {
         let directory = FileManager.default.temporaryDirectory
@@ -26,6 +26,17 @@ enum TestSupport {
         try urls.map { store.openTab(url: try url($0), in: space) }
     }
 
+    /// A tab with back/forward history, as one restored from the session file would have, put in
+    /// the store's active space (or `space`) without selecting it.
+    @discardableResult
+    static func insertTab(url: URL, history: TabHistory?, in store: BrowserStore, space: Space? = nil) -> Tab {
+        let space = space ?? store.activeSpace
+        let tab = Tab(profileID: space.profileID, url: url, history: history)
+        tab.owner = store
+        store.insert(tab, into: space, after: nil)
+        return tab
+    }
+
     /// A private defaults domain so tests don't depend on (or change) the user's settings.
     static func makeDefaults() throws -> UserDefaults {
         try #require(UserDefaults(suiteName: "BaseTests-\(UUID().uuidString)"))
@@ -34,5 +45,8 @@ enum TestSupport {
 
 extension Space {
     var tabURLs: [String] { tabs.map { $0.url?.absoluteString ?? "" } }
-    var pinnedURLs: [String] { pinnedTabs.map { $0.url?.absoluteString ?? "" } }
+}
+
+extension BrowserStore {
+    var favoriteURLs: [String] { favorites.map { $0.url?.absoluteString ?? "" } }
 }

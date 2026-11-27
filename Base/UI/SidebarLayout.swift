@@ -5,11 +5,16 @@ import SwiftUI
 /// When the sidebar is hidden (⌘S), hovering the window's left edge reveals it as a floating panel.
 struct SidebarLayout: View {
     @Environment(BrowserStore.self) private var store
-    @AppStorage(DefaultsKey.sidebarWidth) private var storedWidth: Double = 240
+    @AppStorage(DefaultsKey.sidebarWidth) private var storedWidth: Double = SidebarLayout.defaultWidth
+    /// Here rather than in the panel: a held tab is drawn above the page too, which the panel's clip would cut off.
+    @State private var sidebarState = SidebarState()
     @State private var isPeeking = false
     @State private var hidePeekTask: Task<Void, Never>?
 
+    /// The narrowest still fits the top row's shortest form (traffic lights, downloads and the menu
+    /// that holds the rest) without squeezing the buttons.
     static let widthRange: ClosedRange<Double> = 180...400
+    static let defaultWidth: Double = 260
 
     private var width: CGFloat { CGFloat(storedWidth.clamped(to: Self.widthRange)) }
 
@@ -58,13 +63,21 @@ struct SidebarLayout: View {
                     .onHover { if $0 { updatePeek(true) } }
                     .zIndex(3)
             }
+
+            SidebarDragOverlay()
+                .zIndex(4)
         }
+        .coordinateSpace(.named(SidebarDrag.coordinateSpace))
+        .background { SidebarDragMonitor(state: sidebarState, store: store) }
+        .environment(sidebarState)
         .background { SpaceTintBackground() }
         .background(TrafficLightsVisibility(isVisible: mode != .hidden))
         .onChange(of: store.isSidebarVisible) { isPeeking = false }
     }
 
     private func updatePeek(_ hovering: Bool) {
+        // A tab carried out over the page from the peeking sidebar shouldn't take the sidebar away with it.
+        if !hovering, sidebarState.drag.isActive { return }
         hidePeekTask?.cancel()
         if hovering {
             withAnimation(.sidebar) { isPeeking = true }
@@ -127,11 +140,13 @@ private struct SidebarResizeHandle: View {
                     }
                     .onEnded { _ in startWidth = nil }
             )
-            .onTapGesture(count: 2) { width = 240 }
+            .onTapGesture(count: 2) { width = SidebarLayout.defaultWidth }
     }
 }
 
-/// Hides the window's traffic lights while the sidebar is collapsed so they don't sit on top of the page.
+/// Hides the window's traffic lights while the sidebar is collapsed so they don't sit on top of the page,
+/// and sets them a little lower than macOS does for a window without a toolbar, with room above
+/// them as in Arc. The sidebar's top row lines its buttons up with them wherever they end up.
 private struct TrafficLightsVisibility: NSViewRepresentable {
     var isVisible: Bool
 
@@ -147,10 +162,66 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
 
     final class WindowObservingView: NSView {
         var isTrafficLightsVisible = true { didSet { apply() } }
+        /// From the window's top edge to the middle of the buttons. macOS puts them at 16.
+        static let lightsMiddle: CGFloat = 21
+        private var observers: [NSObjectProtocol] = []
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             apply()
+            guard let window else { return }
+            // AppKit lays the buttons out again on its own (resizing, leaving full screen, the
+            // window becoming key), and puts them back where they were: so they are moved again.
+            let names: [Notification.Name] = [
+                NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didExitFullScreenNotification,
+                NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            ]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.placeLights() }
+                }
+            }
+            // And whenever it moves them for any other reason (showing them again does): placing
+            // them changes nothing the second time, so this settles at once.
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap({ window.standardWindowButton($0) }) {
+                button.postsFrameChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: button, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.placeLights() }
+                })
+            }
+            placeLights()
+        }
+
+        override func layout() {
+            super.layout()
+            placeLights()
+        }
+
+        /// Makes the titlebar's button container tall enough to hold the buttons at `lightsMiddle`
+        /// and centres them in it, keeping their own horizontal places. Not in full screen, where
+        /// the buttons live in the menu bar's titlebar instead.
+        private func placeLights() {
+            guard let window, !window.styleMask.contains(.fullScreen),
+                  let close = window.standardWindowButton(.closeButton),
+                  let container = close.superview?.superview else { return }
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+            let height = ((Self.lightsMiddle - close.frame.height / 2) * 2 + close.frame.height).rounded()
+            var frame = container.frame
+            if frame.height != height || frame.minY != window.frame.height - height {
+                frame.size.height = height
+                frame.origin.y = window.frame.height - height
+                container.frame = frame
+            }
+            for button in buttons {
+                let y = ((height - button.frame.height) / 2).rounded()
+                if button.frame.minY != y { button.setFrameOrigin(NSPoint(x: button.frame.minX, y: y)) }
+            }
         }
 
         private func apply() {
@@ -158,6 +229,7 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
                 .compactMap { window?.standardWindowButton($0) }
             let visible = isTrafficLightsVisible
             if visible { buttons.forEach { $0.isHidden = false } }
+            placeLights()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.2
                 buttons.forEach { $0.animator().alphaValue = visible ? 1 : 0 }

@@ -71,7 +71,7 @@ private struct SpaceSettingsRow: View {
                     Button { update { space.icon = icon } } label: { Label(icon, systemImage: icon) }
                 }
             } label: {
-                Image(systemName: space.icon)
+                SpaceIconView(icon: space.icon)
                     .foregroundStyle(Color(hex: space.colorHex))
                     .frame(width: 20)
             }

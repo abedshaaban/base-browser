@@ -1,277 +1,193 @@
 import AppKit
 import SwiftUI
 
-/// One space's tabs: name header, pinned favicon grid, divider, "New Tab" and the regular tab rows.
-/// Tabs can be dragged to reorder, and between the pinned grid and the regular list.
+/// One space's tabs, top to bottom: the space's name, its pinned list with its folders (which the
+/// name folds away), a divider, "New Tab" and the regular tab rows. The favorites every space shares
+/// are above it, outside the pages that slide between spaces (see `SidebarFavoritesGrid`). Tabs (and
+/// pinned folders) can be dragged to reorder, and between the three places (see `SidebarDrag`):
+/// while one is held, it is out of the lists, and a gap opens where it would land.
 struct SpaceTabList: View {
     let space: Space
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
-
-    private static let gridColumns = [GridItem(.adaptive(minimum: 46, maximum: 120), spacing: 6)]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView(.vertical) {
+        let held = state.drag.item
+        // The held item is out of every space's lists; the gap only opens in the space showing.
+        let target = space.id == store.activeSpaceID ? state.drag.target : nil
+        let pinnedRows = PinnedRow.rows(in: space, hiding: held, gap: target?.pinnedGap(in: space))
+        let tabs = SidebarTabSlot.slots(space.tabs, hiding: held, gap: target?.regularGap, gapID: SidebarTabSlot.tabGapID)
+        let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.25)
+        SidebarDragScrollView(space: space) {
             // Lazy: with hundreds of tabs only the rows in view are built and kept up to date.
             LazyVStack(alignment: .leading, spacing: 2) {
+                // The space's name sits right under the favorites, as in Arc. A tab held over it goes
+                // to the end of the favorites grid, which has nothing else to hold it over while it is empty.
                 SpaceHeader(space: space)
+                    .sidebarDragSlot(.header, in: space)
 
-                if !space.pinnedTabs.isEmpty {
-                    LazyVGrid(columns: Self.gridColumns, spacing: 6) {
-                        ForEach(space.pinnedTabs) { tab in
-                            reorderable(SidebarPinnedTile(tab: tab, space: space), tab: tab, pinned: true)
-                        }
-                    }
-                    .padding(.bottom, 4)
+                ForEach(pinnedRows) { row in
+                    pinnedRow(row)
                 }
 
-                // Divider doubles as a drop zone: drop here to pin (or unpin when coming from the grid).
-                Rectangle()
-                    .fill(.primary.opacity(0.1))
-                    .frame(height: 1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                    .onDrop(of: [.text], delegate: dropDelegate(target: nil, pinned: !isDraggingPinned))
+                // The divider is the line between pinned and not: a tab held over its top half goes to
+                // the end of the pinned list, over its bottom half to the top of the regular tabs.
+                SidebarTabsDivider(space: space)
+                    .sidebarDragSlot(.divider, in: space)
 
                 SidebarNewTabRow()
-                    .onDrop(of: [.text], delegate: dropDelegate(target: nil, pinned: false))
+                    .sidebarDragSlot(.newTab, in: space)
 
-                ForEach(space.tabs) { tab in
-                    reorderable(SidebarTabRow(tab: tab, space: space), tab: tab, pinned: false)
+                ForEach(tabs) { slot in
+                    switch slot {
+                    case .tab(let tab):
+                        SidebarTabRow(tab: tab, space: space)
+                            .sidebarDragSlot(.tab(tab.id), in: space)
+                    case .gap:
+                        SidebarDropGap()
+                            .sidebarDragSlot(.tabGap, in: space)
+                    }
                 }
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
-            .animation(.snappy(duration: 0.25), value: space.pinnedTabs.map(\.id))
-            .animation(.snappy(duration: 0.25), value: space.tabs.map(\.id))
+            .animation(animation, value: pinnedRows.map(\.id))
+            .animation(animation, value: tabs.map(\.id))
         }
         .scrollIndicators(.never)
-        .contextMenu { SpaceMenuItems(space: space) }
-    }
-
-    private var isDraggingPinned: Bool {
-        state.draggingTabID.map { id in space.pinnedTabs.contains { $0.id == id } } ?? false
-    }
-
-    private func reorderable(_ view: some View, tab: Tab, pinned: Bool) -> some View {
-        view
-            .onDrag {
-                state.draggingTabID = tab.id
-                return NSItemProvider(object: (tab.url?.absoluteString ?? tab.displayTitle) as NSString)
+        .sidebarDragSlot(.list, in: space)
+        // Also the menu of the space's name, which has nothing of its own over this.
+        .contextMenu { SpaceMenuItems(space: space, inList: true) }
+        .confirmationDialog(deletingFolderTitle, isPresented: isDeletingFolder) {
+            if let folder = deletingFolder {
+                Button("Close Tabs", role: .destructive) { deleteFolder(folder, closingTabs: true) }
+                Button("Keep Tabs") { deleteFolder(folder, closingTabs: false) }
             }
-            .onDrop(of: [.text], delegate: dropDelegate(target: tab, pinned: pinned))
-    }
-
-    private func dropDelegate(target: Tab?, pinned: Bool) -> SidebarTabDropDelegate {
-        SidebarTabDropDelegate(target: target, pinned: pinned, space: space, store: store, state: state)
-    }
-}
-
-/// Live reordering: as a dragged tab enters another tab, it takes that tab's place.
-/// With no target, the tab moves to the end of the pinned grid / start of the regular list.
-private struct SidebarTabDropDelegate: DropDelegate {
-    let target: Tab?
-    let pinned: Bool
-    let space: Space
-    let store: BrowserStore
-    let state: SidebarState
-
-    func dropEntered(info: DropInfo) {
-        guard let id = state.draggingTabID, id != target?.id,
-              let dragged = space.allTabs.first(where: { $0.id == id }) else { return }
-        let list = pinned ? space.pinnedTabs : space.tabs
-        let index: Int
-        if let target {
-            guard let targetIndex = list.firstIndex(where: { $0.id == target.id }) else { return }
-            index = targetIndex
-        } else {
-            index = pinned ? list.count : 0
+        } message: {
+            Text("Its tabs can close with it, or move out of the folder and stay pinned.")
         }
-        if space.isPinned(dragged) == pinned, list.firstIndex(where: { $0.id == id }) == index { return }
-        withAnimation(.snappy(duration: 0.25)) { store.moveTab(dragged, pinned: pinned, to: index) }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+    @ViewBuilder
+    private func pinnedRow(_ row: PinnedRow) -> some View {
+        switch row.item {
+        case .tab(let tab):
+            SidebarTabRow(tab: tab, space: space, isPinnedToSpace: true, depth: row.depth)
+                .sidebarDragSlot(.row(tab.id), in: space)
+        case .folder(let folder):
+            SidebarFolderRow(folder: folder, space: space, depth: row.depth)
+                .sidebarDragSlot(.row(folder.id), in: space)
+        case nil:
+            SidebarDropGap()
+                .sidebarDragSlot(.rowGap, in: space)
+        }
     }
 
-    func performDrop(info: DropInfo) -> Bool {
-        state.draggingTabID = nil
-        return true
+    // MARK: Deleting a folder
+
+    /// Only the list of the space that has the folder asks; every space's list is in the sidebar at once.
+    private var deletingFolder: PinnedFolder? {
+        state.deletingFolderID.flatMap(space.folder(id:))
+    }
+
+    private var deletingFolderTitle: String {
+        "Delete “\(deletingFolder?.name ?? "Folder")”?"
+    }
+
+    private var isDeletingFolder: Binding<Bool> {
+        Binding(get: { deletingFolder != nil }, set: { if !$0 { state.deletingFolderID = nil } })
+    }
+
+    private func deleteFolder(_ folder: PinnedFolder, closingTabs: Bool) {
+        withAnimation(.snappy(duration: 0.25)) { store.deleteFolder(folder, in: space, closingTabs: closingTabs) }
+        state.deletingFolderID = nil
     }
 }
 
-// MARK: Header & rows
+/// The favorites, the same in every space: drawn once above the spaces' pages, so they stay put
+/// while the pages slide from one space to the next, as in Arc. Each tile shows whether it is the
+/// tab selected in the space showing. Hidden with no favorites, except while a held favorite keeps
+/// its room (see `SidebarFavorites.slots`).
+struct SidebarFavoritesGrid: View {
+    let tiles: [SidebarTabSlot]
+    @Environment(BrowserStore.self) private var store
 
-private struct SpaceHeader: View {
-    let space: Space
+    private static let columns = [GridItem(.adaptive(minimum: 46, maximum: 120), spacing: 6)]
+    private static let tileHeight: CGFloat = 42
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: space.icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color(hex: space.colorHex))
-            Text(space.name.isEmpty ? "Untitled Space" : space.name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        let space = store.activeSpace
+        LazyVGrid(columns: Self.columns, spacing: 6) {
+            ForEach(tiles) { slot in
+                switch slot {
+                case .tab(let tab):
+                    SidebarPinnedTile(tab: tab, space: space)
+                        .sidebarDragFavoritesSlot(.tile(tab.id))
+                case .gap:
+                    SidebarDropGap(height: Self.tileHeight)
+                        .sidebarDragFavoritesSlot(.tileGap)
+                }
+            }
         }
-        .padding(.horizontal, 6)
+        .frame(minHeight: Self.tileHeight, alignment: .top)
+        // As far from the space's name below as the rows are from one another.
         .padding(.top, 4)
-        .padding(.bottom, 6)
-    }
-}
-
-/// Selected / hover background shared by rows and pinned tiles.
-private struct TabHighlight: View {
-    let isSelected: Bool
-    let isHovered: Bool
-    let cornerRadius: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        if isSelected {
-            shape
-                .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.8))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.08), radius: 1, y: 1)
-        } else {
-            shape.fill(.primary.opacity(isHovered ? 0.07 : 0))
-        }
-    }
-}
-
-struct SidebarTabRow: View {
-    let tab: Tab
-    let space: Space
-    @Environment(BrowserStore.self) private var store
-    @State private var isHovered = false
-
-    var body: some View {
-        let isSelected = space.selectedTabID == tab.id
-        HStack(spacing: 8) {
-            FaviconView(tab: tab)
-            Text(tab.displayTitle)
-                .font(.system(size: 13))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
-            if isHovered {
-                Button { close() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Close Tab")
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .frame(height: 34)
-        .background(TabHighlight(isSelected: isSelected, isHovered: isHovered, cornerRadius: 8))
+        .padding(.bottom, 8)
+        .padding(.horizontal, 8)
+        // Around the tiles too, the full width of the sidebar, as the space's list is.
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .onTapGesture { store.select(tab) }
-        .overlay { MiddleClickCatcher(action: close) }
-        .contextMenu { SidebarTabMenuItems(tab: tab, space: space) }
-        .help(tab.url?.absoluteString ?? tab.displayTitle)
-    }
-
-    private func close() {
-        withAnimation(.snappy(duration: 0.25)) { store.close(tab) }
+        .sidebarDragFavoritesSlot(.grid)
+        .contextMenu { SpaceMenuItems(space: space, inList: true) }
     }
 }
 
-/// Pinned tab tile (Arc "favorites" look).
-struct SidebarPinnedTile: View {
-    let tab: Tab
-    let space: Space
-    @Environment(BrowserStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
+/// The favorites as the sidebar shows them.
+enum SidebarFavorites {
+    /// The tiles with a held tab (`held`) left out and the gap at `gap`. Nil: no grid. A favorite
+    /// that is held keeps the grid's room, even when it was the only one: the rows below don't jump
+    /// up under the pointer.
+    static func slots(_ favorites: [Tab], hiding held: SidebarDragItem?, gap: Int?, isFavorite: (Tab) -> Bool) -> [SidebarTabSlot]? {
+        let tiles = SidebarTabSlot.slots(favorites, hiding: held, gap: gap, gapID: SidebarTabSlot.tileGapID)
+        let keepsGrid = held?.tab.map(isFavorite) ?? false
+        return tiles.isEmpty && !keepsGrid ? nil : tiles
+    }
+}
 
-    var body: some View {
-        let isSelected = space.selectedTabID == tab.id
-        FaviconView(tab: tab)
-            .scaleEffect(1.15)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
-            .background {
-                if isSelected {
-                    TabHighlight(isSelected: true, isHovered: false, cornerRadius: 10)
-                } else {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(.primary.opacity(isHovered ? 0.1 : 0.05))
+/// One row of the pinned list as the sidebar shows it: a tab or folder and how deep it sits, or the
+/// gap a held item would drop into.
+struct PinnedRow: Identifiable {
+    /// Nil for the gap.
+    let item: PinnedItem?
+    let depth: Int
+
+    static let gapID = UUID()
+
+    var id: UUID { item?.id ?? Self.gapID }
+
+    /// The pinned list, top to bottom, with what closed folders hold left out, and all of it while the
+    /// list is folded away under the space's name. The tab that is showing stays in sight even
+    /// inside a closed folder, as in Arc. A held item (`held`) is left out, with what it holds, and
+    /// the gap shows at `gap` wherever that is.
+    static func rows(in space: Space, hiding held: SidebarDragItem? = nil, gap: PinnedLocation? = nil) -> [PinnedRow] {
+        func rows(_ items: [PinnedItem], in parent: PinnedFolder?, depth: Int, isHidden: Bool) -> [PinnedRow] {
+            let items = items.filter { held?.hides($0.id) != true }
+            let gapIndex = gap.flatMap { $0.parent?.id == parent?.id ? min(max($0.index, 0), items.count) : nil }
+            let gapRow = PinnedRow(item: nil, depth: depth)
+            var result: [PinnedRow] = []
+            for (index, item) in items.enumerated() {
+                if index == gapIndex { result.append(gapRow) }
+                switch item {
+                case .tab(let tab):
+                    if !isHidden || tab.id == space.selectedTabID { result.append(PinnedRow(item: item, depth: depth)) }
+                case .folder(let folder):
+                    if !isHidden { result.append(PinnedRow(item: item, depth: depth)) }
+                    result += rows(folder.children, in: folder, depth: depth + 1, isHidden: isHidden || folder.isCollapsed)
                 }
             }
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .onTapGesture { store.select(tab) }
-            .overlay { MiddleClickCatcher { withAnimation(.snappy) { store.close(tab) } } }
-            .contextMenu { SidebarTabMenuItems(tab: tab, space: space) }
-            .help(tab.displayTitle)
-    }
-}
-
-private struct SidebarNewTabRow: View {
-    @Environment(BrowserStore.self) private var store
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "plus")
-                .font(.system(size: 12, weight: .medium))
-                .frame(width: 16, height: 16)
-            Text("New Tab").font(.system(size: 13))
-            Spacer(minLength: 0)
+            if gapIndex == items.count { result.append(gapRow) }
+            return result
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .background(TabHighlight(isSelected: false, isHovered: isHovered, cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .onTapGesture { store.presentCommandBarForNewTab() }
-        .help(ShortcutMap.current.hint("New Tab", .newTab))
-    }
-}
-
-/// Context menu for a tab row or pinned tile.
-private struct SidebarTabMenuItems: View {
-    let tab: Tab
-    let space: Space
-    @Environment(BrowserStore.self) private var store
-
-    var body: some View {
-        Button("Reload Tab") { tab.reload() }
-            .disabled(tab.isSuspended)
-        Button(space.isPinned(tab) ? "Unpin Tab" : "Pin Tab") {
-            withAnimation(.snappy) { store.togglePin(tab) }
-        }
-        Button("Duplicate Tab") { store.duplicate(tab) }
-        Button("Copy Link") { store.copyLink(of: tab) }
-            .disabled(tab.url == nil)
-        let others = store.spaces.filter { $0.id != space.id }
-        if !others.isEmpty {
-            Menu("Move to Space") {
-                ForEach(others) { other in
-                    Button { store.move(tab, to: other) } label: {
-                        Label(other.name, systemImage: other.icon)
-                    }
-                }
-            }
-        }
-        Divider()
-        Button("Close Tab") { withAnimation(.snappy) { store.close(tab) } }
-        Button("Close Other Tabs") { withAnimation(.snappy) { store.closeOtherTabs(keeping: tab) } }
-            .disabled(!store.hasOtherTabs(than: tab))
-        Button("Close Tabs Below") { withAnimation(.snappy) { store.closeTabs(after: tab) } }
-            .disabled(!store.hasTabs(after: tab))
+        return rows(space.pinnedItems, in: nil, depth: 0, isHidden: space.isPinnedListCollapsed)
     }
 }

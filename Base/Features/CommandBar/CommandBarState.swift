@@ -35,14 +35,7 @@ extension BrowserStore {
     func dismissCommandBar() {
         guard commandBar.isPresented else { return }
         commandBar.isPresented = false
-        Task { [weak self] in
-            if let page = self?.selectedTab?.page {
-                page.focus()
-                return
-            }
-            guard let webView = self?.selectedTab?.webView, let window = webView.window else { return }
-            window.makeFirstResponder(webView)
-        }
+        Task { [weak self] in self?.selectedTab?.page?.focus() }
     }
 
     func showHistory() {

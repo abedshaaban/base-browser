@@ -176,6 +176,9 @@ final class CommandBarModel {
         guard let store, !tokens.isEmpty else { return [] }
         let selectedID = store.selectedTab?.id
         var matches: [(Tab, String)] = []
+        for tab in store.favorites where tab.id != selectedID {
+            if Self.matches(tokens, "\(tab.title) \(tab.url?.absoluteString ?? "")") { matches.append((tab, "Favorites")) }
+        }
         for space in store.spaces {
             for tab in space.allTabs where tab.id != selectedID {
                 if Self.matches(tokens, "\(tab.title) \(tab.url?.absoluteString ?? "")") { matches.append((tab, space.name)) }
@@ -235,9 +238,12 @@ extension CommandBarAction {
             },
         ]
         if let tab = store.selectedTab {
-            let pinned = store.space(containing: tab)?.isPinned(tab) ?? false
+            let pinned = store.section(of: tab) != .unpinned
+            if !pinned {
+                actions.append(CommandBarAction(title: "Pin to Top", icon: "star") { store.pinToTop(tab) })
+            }
             actions += [
-                CommandBarAction(title: pinned ? "Unpin Tab" : "Pin Tab", icon: pinned ? "pin.slash" : "pin", shortcut: keys[.pinTab]?.display) {
+                CommandBarAction(title: pinned ? "Unpin Tab" : "Pin to Space", icon: pinned ? "pin.slash" : "pin", shortcut: keys[.pinTab]?.display) {
                     store.togglePin(tab)
                 },
                 CommandBarAction(title: "Copy URL", icon: "link", shortcut: keys[.copyURL]?.display) { store.copyCurrentURL() },
@@ -245,7 +251,7 @@ extension CommandBarAction {
                     title: tab.url.map(store.bookmarks.contains) == true ? "Remove Bookmark" : "Bookmark This Page",
                     icon: "star", shortcut: keys[.bookmarkPage]?.display
                 ) { store.toggleBookmarkForCurrentPage() },
-                CommandBarAction(title: "Close Tab", icon: "xmark", shortcut: keys[.closeTab]?.display) { store.close(tab) },
+                CommandBarAction(title: "Close Tab", icon: "xmark", shortcut: keys[.closeTab]?.display) { store.dismiss(tab) },
                 CommandBarAction(title: "Reload Page", icon: "arrow.clockwise", shortcut: keys[.reload]?.display) { tab.reload() },
             ]
         }

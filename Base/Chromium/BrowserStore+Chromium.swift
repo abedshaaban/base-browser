@@ -8,30 +8,29 @@ extension BrowserStore {
         return PageEngine.rootDirectory.appending(path: "Profile-\(profileID.uuidString)", directoryHint: .isDirectory).path
     }
 
-    /// Live Chromium page for a tab (wakes it up if suspended).
-    func page(for tab: Tab) -> ChromiumPage {
+    /// Live Chromium page for a tab (wakes it up if suspended). Nil while Chromium isn't running.
+    func page(for tab: Tab) -> ChromiumPage? {
         tab.ensurePage(profilePath: chromiumProfilePath(for: tab.profileID))
     }
 
-    /// Makes sure a tab has its page and is loading, whichever engine is in use.
+    /// Makes sure a tab has its page and is loading.
     func wake(_ tab: Tab) {
-        switch PageEngine.current {
-        case .webKit: _ = webView(for: tab)
-        case .chromium: _ = page(for: tab)
-        }
+        _ = page(for: tab)
     }
 
     /// A new tab for a page that asked for one (a link with a target, window.open, ⌘-click).
     /// The tab shows no address until its page arrives: the opener can write into it meanwhile, and
-    /// must not get to do that under somebody else's address.
-    func openChromiumTab(after anchor: Tab, select selectsTab: Bool) -> ChromiumPage {
-        let space = space(containing: anchor) ?? activeSpace
-        let tab = Tab(profileID: space.profileID, url: nil)
+    /// must not get to do that under somebody else's address. It goes in `space`, else next to
+    /// `anchor` (from a favorite: in the space showing). Either way it is in the opener's profile,
+    /// which Chromium makes the new page in: `profileID`, else the space's.
+    func openChromiumTab(after anchor: Tab?, in space: Space? = nil, profileID: UUID? = nil, select selectsTab: Bool) -> ChromiumPage {
+        let space = space ?? anchor.flatMap { self.space(showing: $0) } ?? activeSpace
+        let profileID = profileID ?? space.profileID
+        let tab = Tab(profileID: profileID, url: nil)
         tab.owner = self
-        let page = ChromiumPage(profilePath: chromiumProfilePath(for: space.profileID))
+        let page = ChromiumPage(profilePath: chromiumProfilePath(for: profileID))
         tab.attach(page)
         insert(tab, into: space, after: anchor)
-        emit(.opened(tab))
         if selectsTab { select(tab) }
         scheduleSave()
         return page

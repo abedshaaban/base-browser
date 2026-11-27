@@ -1,6 +1,5 @@
 import AppKit
 import CoreAudio
-import WebKit
 
 /// Memory: suspending idle tabs, archiving stale ones, and giving memory back under pressure.
 extension BrowserStore {
@@ -24,25 +23,25 @@ extension BrowserStore {
         // would archive nearly every tab a minute later.
         func idleTime(_ tab: Tab) -> TimeInterval { now.timeIntervalSince(max(tab.lastActiveAt, launchedAt)) }
 
+        for tab in allTabs where tab.id != visibleID && !tab.isSuspended {
+            guard suspendMinutes > 0, idleTime(tab) > Double(suspendMinutes) * 60, !tab.isBusy else { continue }
+            tab.suspend()
+        }
+        // Only regular tabs are archived: favorites and pinned tabs stay until the user lets them go.
+        guard archiveHours > 0 else { return }
         for space in spaces {
-            for tab in space.allTabs where tab.id != visibleID && !tab.isSuspended {
-                guard suspendMinutes > 0, idleTime(tab) > Double(suspendMinutes) * 60, !tab.isBusy else { continue }
-                tab.suspend()
+            let stale = space.tabs.filter {
+                $0.id != space.selectedTabID && idleTime($0) > Double(archiveHours) * 3600 && !$0.isBusy
             }
-            if archiveHours > 0 {
-                let stale = space.tabs.filter {
-                    $0.id != space.selectedTabID && idleTime($0) > Double(archiveHours) * 3600 && !$0.isBusy
-                }
-                stale.forEach { close($0) }
-            }
+            stale.forEach { close($0) }
         }
     }
 
     /// The system is short of memory: keep the tab in front and the few used most recently, and
-    /// let go of the other web views. They reload when selected, whatever the suspend setting says.
+    /// let go of the other pages. They reload when selected, whatever the suspend setting says.
     func relieveMemoryPressure(keeping keepCount: Int = 3) {
         let visibleID = selectedTab?.id
-        let live = spaces.flatMap(\.allTabs)
+        let live = allTabs
             .filter { !$0.isSuspended && $0.id != visibleID && !$0.isBusy }
             .sorted { $0.lastActiveAt > $1.lastActiveAt }
         let released = live.dropFirst(keepCount)
@@ -55,18 +54,11 @@ extension BrowserStore {
 extension Tab {
     /// Doing something the user would notice stopping: a call, a recording, music or video with sound.
     var isBusy: Bool {
-        if let page {
-            if page.isUsingCamera || page.isUsingMicrophone { return true }
-            // Chromium doesn't say which page is making sound. macOS says whether Base is making
-            // any, so while it is, every page that isn't muted could be the one.
-            return !page.isAudioMuted && ChromiumAudio.isPlaying()
-        }
-        guard let webView else { return false }
-        if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { return true }
-        // WebKit doesn't publish "is playing audio"; ask for it by name and carry on if it's gone.
-        let selector = NSSelectorFromString("_isPlayingAudio")
-        guard webView.responds(to: selector) else { return false }
-        return webView.value(forKey: "_isPlayingAudio") as? Bool ?? false
+        guard let page else { return false }
+        if page.isUsingCamera || page.isUsingMicrophone { return true }
+        // Chromium doesn't say which page is making sound. macOS says whether Base is making
+        // any, so while it is, every page that isn't muted could be the one.
+        return !page.isAudioMuted && ChromiumAudio.isPlaying()
     }
 }
 

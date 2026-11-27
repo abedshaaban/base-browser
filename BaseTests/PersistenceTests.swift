@@ -10,6 +10,7 @@ struct PersistenceTests {
         #expect(!AppPaths.supportDirectory.path().hasPrefix(realSupport))
         #expect(!BrowserStore.defaultStateURL.path().hasPrefix(realSupport))
         #expect(!HistoryStore.defaultDatabaseURL.path().hasPrefix(realSupport))
+        #expect(!PageEngine.rootDirectory.path().hasPrefix(realSupport))
         #expect(!ExtensionInstaller.directory.path().hasPrefix(realSupport))
     }
 
@@ -19,7 +20,7 @@ struct PersistenceTests {
         let home = store.activeSpace
         let homeTabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/", "https://c.test/"], in: store)
         homeTabs[0].title = "Page A"
-        store.togglePin(homeTabs[0])
+        store.pinToTop(homeTabs[0])
         store.close(homeTabs[1])
         let workProfile = store.addProfile(name: "Work")
         let work = store.addSpace(name: "Work", icon: "briefcase.fill", colorHex: "#FF6B6B", profileID: workProfile.id)
@@ -34,8 +35,10 @@ struct PersistenceTests {
         #expect(restored.recentlyClosed.map(\.url?.absoluteString) == ["https://b.test/"])
 
         let restoredHome = try #require(restored.spaces.first)
-        #expect(restoredHome.pinnedTabs.map(\.id) == [homeTabs[0].id])
-        #expect(restoredHome.pinnedTabs.first?.title == "Page A")
+        #expect(restored.favorites.map(\.id) == [homeTabs[0].id])
+        #expect(restored.favorites.first?.title == "Page A")
+        // Pinned in Home, it stays in Home's profile though Work is showing.
+        #expect(restored.favorites.first?.profileID == home.profileID)
         #expect(restoredHome.tabURLs == ["https://c.test/"])
         #expect(restoredHome.selectedTabID == homeTabs[2].id)
 
@@ -47,8 +50,9 @@ struct PersistenceTests {
         #expect(restoredWork.allTabs.allSatisfy { $0.profileID == workProfile.id && $0.isSuspended })
     }
 
-    /// A state file exactly as version 0.1.0 writes it. If this stops loading, an update would
-    /// silently reset every existing user's spaces and tabs: migrate the format instead of editing this.
+    /// A state file exactly as version 0.1.0 writes it (on WebKit, with `interactionState`). If this stops
+    /// loading, an update would silently reset every existing user's spaces and tabs: migrate the format
+    /// instead of editing this.
     @Test func stateFileFromVersion010StillLoads() throws {
         let json = """
             {
@@ -97,13 +101,21 @@ struct PersistenceTests {
         #expect(space.name == "Home")
         #expect(space.icon == "house.fill")
         #expect(space.colorHex == "#2EC4B6")
-        #expect(space.pinnedURLs == ["https://example.com/"])
+        #expect(store.favoriteURLs == ["https://example.com/"])
+        #expect(space.pinnedItems.isEmpty)
         #expect(space.tabs.map(\.title) == ["Swift", ""])
         #expect(space.tabs.last?.url == nil)
         #expect(store.selectedTab?.url?.absoluteString == "https://swift.org/")
-        #expect(store.selectedTab?.pendingInteractionState == Data([0, 1, 2]))
         #expect(store.selectedTab?.lastActiveAt == Date(timeIntervalSinceReferenceDate: 770_000_100.5))
+        // WebKit's saved back/forward state means nothing to Chromium: the tab reopens at its address.
+        #expect(store.selectedTab?.savedBack.isEmpty == true)
         #expect(store.recentlyClosed.map(\.title) == ["Closed"])
+
+        // Saved again, the tabs are all still there and the WebKit state is gone.
+        store.saveNow()
+        let saved = try String(contentsOf: stateURL, encoding: .utf8)
+        #expect(!saved.contains("interactionState"))
+        #expect(TestSupport.makeStore(stateURL: stateURL).activeSpace.tabs.map(\.id) == space.tabs.map(\.id))
     }
 
     @Test func corruptStateFileStartsFreshInsteadOfCrashing() throws {

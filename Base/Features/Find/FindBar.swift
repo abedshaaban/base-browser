@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 /// Find-on-page (⌘F) presentation, held by `BrowserStore.findBar`.
 struct FindBarState {
@@ -8,7 +7,6 @@ struct FindBarState {
     /// True when the last search found nothing on the page.
     var noMatch = false
     /// How many matches the page has, and which one is selected (1-based; 0 while none is).
-    /// Only Chromium counts them: WebKit just says whether it found one.
     var matchCount: Int?
     var currentMatch = 0
     /// True while the numbers come from a count Base asked for by itself, not a search the user ran.
@@ -47,55 +45,37 @@ extension BrowserStore {
         guard findBar.isPresented else { return }
         findBar.isPresented = false
         findBar.clearResults()
-        if let page = selectedTab?.page {
-            // The match stays selected, as in other browsers, so it can be copied or followed.
-            page.stopFindingKeepingSelection(true)
-            page.focus()
-        }
-        guard let webView = selectedTab?.webView else { return }
-        webView.window?.makeFirstResponder(webView)
+        guard let page = selectedTab?.page else { return }
+        // The match stays selected, as in other browsers, so it can be copied or followed.
+        page.stopFindingKeepingSelection(true)
+        page.focus()
     }
 
     /// ⌘G / ⇧⌘G, and Return in the field.
     func findNext(backwards: Bool = false) {
         if !findBar.isPresented { presentFind() }
-        runFind(backwards: backwards, fromCurrentMatch: false)
+        runFind(backwards: backwards)
     }
 
-    /// Searches the selected tab for the current query. `fromCurrentMatch` keeps the match in place
-    /// while the user is still typing, instead of jumping to the next one on every keystroke.
-    func runFind(backwards: Bool = false, fromCurrentMatch: Bool) {
+    /// Searches the selected tab for the current query: from the next match on, or (new text, while
+    /// the user is still typing) from the current one.
+    func runFind(backwards: Bool = false) {
         let query = findBar.query
         guard !query.isEmpty else {
             findBar.clearResults()
             selectedTab?.page?.stopFinding()
             return
         }
-        if let page = selectedTab?.page {
-            // The result arrives through the page's delegate (`didFind`). Chromium tells the two kinds
-            // of search apart by itself: new text starts from the current match and stays there if it
-            // still fits, the same text again moves on. (Its `isNext: false` only counts matches.)
-            findBar.isCountOnly = false
-            page.findText(query, forward: !backwards, matchCase: false, isNext: true)
-            return
-        }
-        guard let webView = selectedTab?.webView else { return }
-        let configuration = WKFindConfiguration()
-        configuration.backwards = backwards
-        configuration.wraps = true
-        configuration.caseSensitive = false
-        Task { [weak self] in
-            if fromCurrentMatch {
-                _ = try? await webView.evaluateJavaScript("(() => { const s = getSelection(); if (s && s.rangeCount) s.collapseToStart(); return true; })()")
-            }
-            let result = try? await webView.find(query, configuration: configuration)
-            guard let self, findBar.query == query else { return }
-            findBar.noMatch = !(result?.matchFound ?? false)
-        }
+        guard let page = selectedTab?.page else { return }
+        // The result arrives through the page's delegate (`didFind`). Chromium tells the two kinds
+        // of search apart by itself: new text starts from the current match and stays there if it
+        // still fits, the same text again moves on. (Its `isNext: false` only counts matches.)
+        findBar.isCountOnly = false
+        page.findText(query, forward: !backwards, matchCase: false, isNext: true)
     }
 
     /// The find bar opened with the text from last time still in it. Chromium says how often that
-    /// text is on this page, without moving the page; WebKit searches when the user next asks.
+    /// text is on this page, without moving the page.
     private func countMatches() {
         findBar.clearResults()
         guard !findBar.query.isEmpty, let page = selectedTab?.page else { return }
@@ -122,14 +102,7 @@ extension BrowserStore {
         findBar.clearResults()
         findBar.isCountOnly = true
         guard let previousID else { return }
-        spaces.lazy.flatMap(\.allTabs).first { $0.id == previousID }?.page?.stopFinding()
-    }
-
-    /// The selected tab went to another page while the bar was open. WebKit's answer was about the
-    /// page that is gone; Chromium searches the new page by itself and reports again (`findReported`).
-    func findPageChanged() {
-        guard selectedTab?.page == nil else { return }
-        findBar.clearResults()
+        allTabs.first { $0.id == previousID }?.page?.stopFinding()
     }
 }
 
@@ -177,9 +150,8 @@ struct FindBar: View {
         .padding(10)
         .onAppear { isFocused = true }
         .onChange(of: store.findBar.focusRequest) { isFocused = true }
-        .onChange(of: store.findBar.query) { store.runFind(fromCurrentMatch: true) }
+        .onChange(of: store.findBar.query) { store.runFind() }
         .onChange(of: store.selectedTab?.id) { previous, _ in store.findTabChanged(from: previous) }
-        .onChange(of: store.selectedTab?.url) { store.findPageChanged() }
     }
 
     private var canSearch: Bool { !store.findBar.query.isEmpty }

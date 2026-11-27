@@ -38,5 +38,7 @@ struct SettingsView: View {
                 .tag(SettingsTab.extensions.rawValue)
         }
         .frame(width: 640, height: 500)
+        // A pane that no longer exists was open last.
+        .onAppear { if SettingsTab(rawValue: tab) == nil { tab = SettingsTab.general.rawValue } }
     }
 }

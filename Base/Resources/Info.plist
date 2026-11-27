@@ -33,12 +33,6 @@
 			</array>
 		</dict>
 	</array>
-	<!-- A browser has to be able to show plain-http pages; the address field marks them as not secure. -->
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
-	</dict>
 	<!-- Shown by macOS the first time a site asks; without these, video calls fail silently. -->
 	<key>NSCameraUsageDescription</key>
 	<string>Websites you allow can use the camera, for example for video calls.</string>

@@ -43,6 +43,7 @@ private struct DownloadsList: View {
                 Spacer()
                 Button("Clear") { manager.clearInactive() }
                     .buttonStyle(.link)
+                    .pointerStyle(.link)
                     .disabled(manager.items.allSatisfy(\.isActive))
             }
             .padding(.horizontal, 14)

@@ -119,7 +119,7 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
 
     func chromiumPage(_ page: ChromiumPage, pageForNewTabWithAddress address: String, inBackground: Bool) -> ChromiumPage? {
         guard let tab, let store = tab.owner else { return nil }
-        return store.openChromiumTab(after: tab, select: !inBackground)
+        return store.openChromiumTab(after: tab, profileID: tab.profileID, select: !inBackground)
     }
 
     func chromiumPage(_ page: ChromiumPage, shouldNavigateTo address: String, userGesture: Bool) -> Bool {
@@ -165,7 +165,8 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
 
     func chromiumPageDidRequestClose(_ page: ChromiumPage) {
         guard let tab else { return }
-        tab.owner?.close(tab)
+        // A tab pinned to its space stays in the sidebar; only its page goes.
+        tab.owner?.dismiss(tab)
     }
 
     func chromiumPageDidCrash(_ page: ChromiumPage) {
@@ -180,7 +181,7 @@ final class ChromiumTabDelegate: NSObject, ChromiumPageDelegate {
 
     func chromiumPage(_ page: ChromiumPage, showContextMenuFor info: ChromiumContextInfo) {
         guard let tab, let store = tab.owner, page.view.window != nil else { return }
-        let menu = PageContextMenu(info: PageContextInfo(), tab: tab, store: store).chromiumMenu(for: info, page: page)
+        let menu = PageContextMenu(tab: tab, store: store).chromiumMenu(for: info, page: page)
         // Chromium measures from the top of the page; the view is flipped to match.
         menu.popUp(positioning: nil, at: info.location, in: page.view)
     }

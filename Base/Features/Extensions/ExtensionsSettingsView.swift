@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 /// Settings pane to install / enable / remove extensions.
 struct ExtensionsSettingsView: View {
@@ -7,29 +6,22 @@ struct ExtensionsSettingsView: View {
     private var host: ExtensionHost { .shared }
 
     var body: some View {
-        // Extensions are loaded by WebKit's extension support. Under Chromium nothing here would
-        // do anything, so the pane says why instead of offering it.
-        if PageEngine.current == .chromium {
-            ContentUnavailableView(
-                "Extensions Need the WebKit Engine",
-                systemImage: "puzzlepiece.extension",
-                description: Text("""
-                    Base is running on Chromium, and extensions don’t work with it yet. To use them, set the page engine \
-                    to WebKit in Settings → General and restart Base. Extensions you installed before are kept.
-                    """)
-            )
-        } else {
-            manager
-        }
-    }
-
-    private var manager: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if host.needsRestart {
+                HStack {
+                    Label("Restart Base to apply your changes to extensions.", systemImage: "arrow.clockwise.circle")
+                    Spacer()
+                    Button("Restart") { Relaunch.restart() }
+                }
+                .padding(10)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             if host.records.isEmpty {
                 ContentUnavailableView(
                     "No Extensions",
                     systemImage: "puzzlepiece.extension",
-                    description: Text("Install Chrome / WebExtensions from a folder, a .zip/.crx file, or the Chrome Web Store.")
+                    description: Text("Add Chrome extensions from the Chrome Web Store, a .zip or .crx file, or a folder.")
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -49,12 +41,14 @@ struct ExtensionsSettingsView: View {
                     .disabled(webStoreInput.isEmpty)
             }
             HStack {
-                Button("Install from Folder…") { host.chooseFolderToInstall() }
-                Button("Install from File (.zip/.crx)…") { host.chooseArchiveToInstall() }
+                Button("Add from File or Folder…") { host.chooseFileOrFolderToInstall() }
                 Spacer()
             }
             .disabled(host.isInstalling)
-            Text("Manifest V3 extensions are supported best. Some Chrome-only APIs are unavailable in WebKit.")
+            Text("""
+                Extensions that need to know which tab is open, like most password managers, don’t fully work in Base yet. \
+                Changes apply after Base restarts.
+                """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -76,11 +70,12 @@ private struct ExtensionRow: View {
     private var host: ExtensionHost { .shared }
 
     var body: some View {
-        let context = host.contexts[record.id]
-        let webExtension = context?.webExtension
+        let manifest = host.manifests[record.id]
+        let isRunning = host.loaded[record.id] != nil
         HStack(alignment: .top, spacing: 10) {
             Group {
-                if let icon = webExtension?.icon(for: CGSize(width: 32, height: 32)) {
+                if let path = manifest.flatMap({ ExtensionManifest.bestIcon(in: $0.icons, forPixels: 64) }),
+                   let icon = ExtensionManifest.image(at: path, in: ExtensionInstaller.folder(for: record.id)) {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
                     Image(systemName: "puzzlepiece.extension").font(.title2).foregroundStyle(.secondary)
@@ -90,23 +85,23 @@ private struct ExtensionRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(webExtension?.displayName ?? record.name).font(.headline)
-                    Text(webExtension?.displayVersion ?? record.version).font(.caption).foregroundStyle(.secondary)
+                    Text(manifest?.name ?? record.name).font(.headline)
+                    Text(manifest?.version ?? record.version).font(.caption).foregroundStyle(.secondary)
                 }
-                if let description = webExtension?.displayDescription, !description.isEmpty {
+                if let description = manifest?.description, !description.isEmpty {
                     Text(description).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
-                if let error = host.loadErrors[record.id] {
-                    Label(error, systemImage: "xmark.octagon.fill").font(.caption).foregroundStyle(.red)
-                }
-                if let warnings = host.warnings[record.id] {
-                    ForEach(warnings.prefix(4), id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                    }
+                if manifest == nil {
+                    Label("Its manifest.json can’t be read.", systemImage: "xmark.octagon.fill").font(.caption).foregroundStyle(.red)
+                } else if record.enabled, !isRunning {
+                    Text("Starts when Base restarts.").font(.caption).foregroundStyle(.secondary)
+                } else if !record.enabled, isRunning {
+                    Text("Stops when Base restarts.").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
-                    if webExtension?.hasOptionsPage == true {
+                    if manifest?.optionsPage != nil {
                         Button("Options") { host.openOptions(for: record.id) }
+                            .disabled(!isRunning)
                     }
                     Button("Remove", role: .destructive) { confirmRemoval = true }
                 }
@@ -125,7 +120,7 @@ private struct ExtensionRow: View {
         .confirmationDialog("Remove “\(record.name)”?", isPresented: $confirmRemoval) {
             Button("Remove", role: .destructive) { host.uninstall(record.id) }
         } message: {
-            Text("Its files and stored data will be deleted.")
+            Text("Its files are deleted. It keeps running until Base restarts.")
         }
     }
 }

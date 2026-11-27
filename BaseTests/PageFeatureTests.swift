@@ -37,9 +37,7 @@ struct PageLoadErrorTests {
     @Test func cancelledLoadsAndDownloadsAreNotErrors() throws {
         let page = try TestSupport.url("https://a.test/")
         #expect(PageLoadError(error: try urlError(NSURLErrorCancelled), url: page) == nil)
-        #expect(PageLoadError(error: NSError(domain: "WebKitErrorDomain", code: 102), url: page) == nil)
-        #expect(PageLoadError(error: NSError(domain: "WebKitErrorDomain", code: 204), url: page) == nil)
-        #expect(PageLoadError(error: NSError(domain: "WebKitErrorDomain", code: 101), url: page)?.kind == .other)
+        #expect(PageLoadError(error: NSError(domain: "SomeOtherDomain", code: 101), url: page)?.kind == .other)
     }
 
     @Test func retryTargetsTheAddressThatActuallyFailed() throws {
@@ -67,7 +65,7 @@ struct PageLoadErrorTests {
     }
 }
 
-/// Error state and the address-field security icon on a tab (no web view involved).
+/// Error state and the address-field security icon on a tab (no page involved).
 struct TabPageStateTests {
     private func tab(_ string: String?) throws -> Tab {
         Tab(profileID: UUID(), url: try string.map(TestSupport.url))
@@ -118,10 +116,6 @@ struct TabPageStateTests {
         page.load(try TestSupport.url("https://b.test/"))
         #expect(page.loadError == nil)
         #expect(page.url?.host() == "b.test")
-
-        page.loadError = .crashed(url: page.url)
-        page.dismissError()
-        #expect(page.loadError == nil)
     }
 }
 
@@ -129,7 +123,7 @@ struct TabPageStateTests {
 struct ExternalURLPolicyTests {
     @Test(arguments: [
         "https://example.com/", "http://example.com/", "file:///tmp/a.html", "about:blank",
-        "data:text/html,hi", "blob:https://example.com/1234", "javascript:void(0)", "webkit-extension://abc/popup.html",
+        "data:text/html,hi", "blob:https://example.com/1234", "javascript:void(0)", "ws://example.com/socket",
         "HTTPS://EXAMPLE.COM/",
     ])
     func webAddressesStayInTheBrowser(address: String) throws {
@@ -273,14 +267,6 @@ struct ExternalLinksAndFindTests {
         #expect(!store.findBar.noMatch)
         #expect(store.findBar.query == "needle") // kept, so ⌘G can repeat the search
     }
-
-    @Test func linkStatusHidesNoise() {
-        #expect(LinkHoverBridge.displayText(for: "https://example.com/page") == "https://example.com/page")
-        #expect(LinkHoverBridge.displayText(for: "") == nil)
-        #expect(LinkHoverBridge.displayText(for: "javascript:void(0)") == nil)
-        let long = "https://example.com/" + String(repeating: "a", count: 500)
-        #expect(LinkHoverBridge.displayText(for: long)?.count == 301)
-    }
 }
 
 /// The private window's store: nothing it does may outlive the window.
@@ -330,8 +316,6 @@ struct PrivateBrowsingTests {
         let tabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/"], in: store)
         store.close(tabs[0])
         store.findBar.query = "something I searched for"
-        var closed = 0
-        store.tabEventObservers.append { if case .closed = $0 { closed += 1 } }
 
         store.endPrivateSession()
         #expect(store.activeSpace.allTabs.isEmpty)
@@ -339,7 +323,6 @@ struct PrivateBrowsingTests {
         #expect(store.profiles.count == 1)
         #expect(store.profiles[0].id != oldProfile)
         #expect(store.findBar.query.isEmpty)
-        #expect(closed == 1)
     }
 
     @Test func endingASessionDoesNothingToTheNormalWindow() throws {

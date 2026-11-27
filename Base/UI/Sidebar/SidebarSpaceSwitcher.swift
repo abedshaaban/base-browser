@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Bottom row of the sidebar: one icon per space plus "+" to create one.
-/// Clicking the active space opens its editor; tabs dragged onto a space icon move to that space.
+/// Clicking the active space opens its editor; tabs dragged onto a space icon move to that space,
+/// and held there, the space opens (see `SidebarDrag`).
 struct SidebarSpaceSwitcher: View {
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
@@ -53,39 +54,37 @@ private struct SpaceSwitcherIcon: View {
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
     @State private var isHovered = false
-    @State private var isDropTargeted = false
 
     var body: some View {
         let color = Color(hex: space.colorHex)
+        let isDropTargeted = state.drag.target == .space(space.id)
+        // Under a held tab only the space it would go to lights up.
+        let showsHover = isHovered && !state.drag.isActive
         Button {
             if isActive { store.presentSpaceEditor(.edit(space.id)) } else { store.selectSpace(space) }
         } label: {
-            Image(systemName: space.icon)
+            SpaceIconView(icon: space.icon)
                 .font(.system(size: isActive ? 11 : 12, weight: .semibold))
                 .foregroundStyle(isActive ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                 .frame(width: 26, height: 26)
                 .background {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(isActive ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.primary.opacity(isHovered || isDropTargeted ? 0.08 : 0)))
+                        .fill(isActive ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.primary.opacity(showsHover || isDropTargeted ? 0.08 : 0)))
                 }
                 .overlay {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(isDropTargeted ? 0.8 : 0), lineWidth: 1.5)
                 }
-                .scaleEffect(isHovered && !isActive ? 1.06 : 1)
+                .scaleEffect(isDropTargeted ? 1.12 : showsHover && !isActive ? 1.06 : 1)
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .pointerStyle(.link)
         .onHover { isHovered = $0 }
         .help(isActive ? "\(space.name) — click to edit" : space.name)
         .contextMenu { SpaceMenuItems(space: space) }
-        .onDrop(of: [.text], isTargeted: $isDropTargeted) { _ in
-            defer { state.draggingTabID = nil }
-            guard let id = state.draggingTabID,
-                  let tab = store.spaces.lazy.flatMap(\.allTabs).first(where: { $0.id == id }) else { return false }
-            store.move(tab, to: space)
-            return true
-        }
+        .sidebarDragSpaceIcon(space)
         .animation(.snappy(duration: 0.2), value: isActive)
-        .animation(.snappy(duration: 0.15), value: isHovered)
+        .animation(.snappy(duration: 0.15), value: isDropTargeted)
+        .animation(.snappy(duration: 0.15), value: showsHover)
     }
 }

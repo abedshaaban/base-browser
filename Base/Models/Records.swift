@@ -13,11 +13,39 @@ nonisolated struct TabRecord: Codable, Hashable, Sendable {
     var url: URL?
     var title: String
     var lastActiveAt: Date
-    /// `WKWebView.interactionState` (back/forward list + scroll), archived as Data.
-    var interactionState: Data?
-    /// The back/forward list of a Chromium tab. Absent in files saved before Chromium, and for
-    /// tabs that have been nowhere but their address.
+    /// The tab's back/forward list. Absent in files saved before Chromium, and for tabs that have
+    /// been nowhere but their address. (Files from the WebKit days also hold an `interactionState`,
+    /// which nothing reads any more: decoding skips it, so those tabs still come back.)
     var history: TabHistory?
+    /// Where a tab pinned to its space goes back to (see `PinnedPage`). Absent for every other tab,
+    /// and in files saved before tabs could be pinned to a space.
+    var pinnedPage: PinnedPage?
+    /// The profile the tab's page loads in, saved only where it isn't the space's: always for a
+    /// favorite, which belongs to no space, and for a tab opened from one. Absent everywhere else.
+    var profileID: UUID?
+}
+
+/// The page a tab was pinned to its space on. The tab can go elsewhere, and is brought back here when
+/// its page is put away (the × on its row) or by "Go Back to Pinned Page".
+nonisolated struct PinnedPage: Codable, Hashable, Sendable {
+    var url: URL
+    var title: String
+
+    /// Whether `url` is still this page. A page Chromium has committed often differs from the typed
+    /// address only by a trailing slash or a fragment, and that shouldn't count as having left it.
+    func matches(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return Self.key(url) == Self.key(self.url)
+    }
+
+    private static func key(_ url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        components.fragment = nil
+        if components.path.isEmpty { components.path = "/" }
+        components.host = components.host?.lowercased()
+        components.scheme = components.scheme?.lowercased()
+        return components.string ?? url.absoluteString
+    }
 }
 
 /// One step of a tab's back/forward list.
@@ -72,9 +100,51 @@ nonisolated struct SpaceRecord: Codable, Hashable, Sendable {
     var icon: String
     var colorHex: String
     var profileID: UUID
-    var pinned: [TabRecord]
+    /// The space's own favorites, from before favorites were shared by every space. Moved into
+    /// `AppStateRecord.favorites` on load and saved empty since, so files from then still decode.
+    var pinned: [TabRecord] = []
     var tabs: [TabRecord]
+    /// May be a favorite: those show in whichever space they are selected in.
     var selectedTabID: UUID?
+    /// The tabs and folders pinned to the space, under its name. Absent in files saved before tabs
+    /// could be pinned to a space; read as none.
+    var pinnedItems: [PinnedItemRecord]?
+    /// Whether the pinned list is folded away under the space's name. Absent in files saved before it
+    /// could be; read as open.
+    var isPinnedListCollapsed: Bool?
+}
+
+/// One entry of a space's pinned list: a tab, or a folder of more entries.
+/// Saved as `{"tab": {…}}` or `{"folder": {…}}`.
+nonisolated enum PinnedItemRecord: Codable, Hashable, Sendable {
+    case tab(TabRecord)
+    case folder(PinnedFolderRecord)
+
+    private enum CodingKeys: String, CodingKey { case tab, folder }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let tab = try container.decodeIfPresent(TabRecord.self, forKey: .tab) {
+            self = .tab(tab)
+        } else {
+            self = .folder(try container.decode(PinnedFolderRecord.self, forKey: .folder))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .tab(let tab): try container.encode(tab, forKey: .tab)
+        case .folder(let folder): try container.encode(folder, forKey: .folder)
+        }
+    }
+}
+
+nonisolated struct PinnedFolderRecord: Codable, Hashable, Sendable {
+    var id: UUID
+    var name: String
+    var isCollapsed: Bool
+    var children: [PinnedItemRecord]
 }
 
 nonisolated struct AppStateRecord: Codable, Sendable {
@@ -86,6 +156,9 @@ nonisolated struct AppStateRecord: Codable, Sendable {
     var spaces: [SpaceRecord]
     var activeSpaceID: UUID?
     var recentlyClosed: [TabRecord] = []
+    /// The favorites grid every space shows at its top. Nil in files saved while each space had a
+    /// grid of its own (`SpaceRecord.pinned`); those are gathered into one on load.
+    var favorites: [TabRecord]?
 }
 
 enum LayoutMode: String, Codable, CaseIterable, Identifiable {
@@ -133,15 +206,11 @@ enum SearchEngine: String, CaseIterable, Identifiable {
 enum DefaultsKey {
     static let layoutMode = "layoutMode"
     static let searchEngine = "searchEngine"
-    /// Minutes of inactivity before a background tab's web view is discarded. 0 = never.
+    /// Minutes of inactivity before a background tab's page is discarded. 0 = never.
     static let suspendAfterMinutes = "suspendAfterMinutes"
     /// Hours before unpinned tabs are auto-archived (closed). 0 = never.
     static let archiveAfterHours = "archiveAfterHours"
     static let sidebarWidth = "sidebarWidth"
-    /// DevTools-style look for the Web Inspector. Defaults to on.
-    static let inspectorChromeStyle = "inspectorChromeStyle"
-    /// Set once the inspector has been docked to the right for the first time; after that it stays where you put it.
-    static let inspectorDidDockRight = "inspectorDidDockRight"
     /// The user's keyboard shortcut changes, as JSON (see `ShortcutMap`). Empty = all defaults.
     static let keyboardShortcuts = "keyboardShortcuts"
     /// The Settings pane that was open last.

@@ -97,6 +97,7 @@ struct ToolbarIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerStyle(isEnabled ? .link : nil)
         .foregroundStyle(isEnabled ? .primary : .tertiary)
         .disabled(!isEnabled)
         .onHover { isHovered = $0 }

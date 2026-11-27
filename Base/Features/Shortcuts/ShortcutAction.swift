@@ -64,7 +64,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Sendable {
         case .clearHistory: "Clear History"
         case .bookmarkPage: "Bookmark This Page"
         case .showBookmarks: "Show Bookmarks"
-        case .showInspector: "Show Web Inspector"
+        case .showInspector: "Show / Hide Developer Tools"
         case .inspectElement: "Inspect Element"
         case .showElements: "Show Elements"
         case .showConsole: "Show JavaScript Console"

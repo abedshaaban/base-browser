@@ -64,7 +64,8 @@ private struct ProfileSettingsRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        let users = store.spaces(using: profile.id)
+        // Favorites keep the profile they were pinned in, so they can be using one that no space does.
+        let users = store.spaces(using: profile.id).map(\.name) + (store.favoritesUse(profile.id) ? ["Favorites"] : [])
         HStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.title2)
@@ -75,7 +76,7 @@ private struct ProfileSettingsRow: View {
                     set: { store.renameProfile(profile.id, to: $0) }
                 ))
                 .textFieldStyle(.plain)
-                Text(users.isEmpty ? "Not used by any space" : "Used by " + users.map(\.name).joined(separator: ", "))
+                Text(users.isEmpty ? "Not used by any space" : "Used by " + users.joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -86,7 +87,7 @@ private struct ProfileSettingsRow: View {
             Button(action: onDelete) { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .disabled(!store.canRemoveProfile(profile.id))
-                .help(users.isEmpty ? "Delete Profile" : "Profiles used by a space can't be deleted")
+                .help(users.isEmpty ? "Delete Profile" : "Profiles in use can't be deleted")
         }
         .padding(.vertical, 2)
     }

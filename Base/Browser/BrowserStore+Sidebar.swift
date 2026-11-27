@@ -1,23 +1,9 @@
 import SwiftUI
 
-/// Store helpers used by the sidebar layout (drag & drop, space editing).
+/// Store helpers used by the sidebar layout (showing it, space editing).
 extension BrowserStore {
     func toggleSidebar() {
         withAnimation(.sidebar) { isSidebarVisible.toggle() }
-    }
-
-    /// Moves a tab within its space into the pinned or regular list at `index`
-    /// (clamped). Used for live drag reordering, including pinning / unpinning by drag.
-    func moveTab(_ tab: Tab, pinned: Bool, to index: Int) {
-        guard let space = space(containing: tab) else { return }
-        space.pinnedTabs.removeAll { $0.id == tab.id }
-        space.tabs.removeAll { $0.id == tab.id }
-        if pinned {
-            space.pinnedTabs.insert(tab, at: min(max(index, 0), space.pinnedTabs.count))
-        } else {
-            space.tabs.insert(tab, at: min(max(index, 0), space.tabs.count))
-        }
-        scheduleSave()
     }
 
     /// Applies an edit (name, icon, color) to a space and persists it.
@@ -25,6 +11,13 @@ extension BrowserStore {
     func updateSpace(_ space: Space, _ change: (Space) -> Void) {
         change(space)
         scheduleSave()
+    }
+
+    /// Rename Space, in the space's header. A blank name leaves it as it was.
+    func renameSpace(_ space: Space, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != space.name else { return }
+        updateSpace(space) { $0.name = trimmed }
     }
 }
 

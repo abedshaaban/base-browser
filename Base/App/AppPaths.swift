@@ -11,10 +11,6 @@ nonisolated enum AppPaths {
     static let overrideDirectory: URL? = ProcessInfo.processInfo.environment["BASE_SUPPORT_DIR"]
         .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
 
-    /// True for test runs and scratch profiles: nothing they do should leak into the real profile,
-    /// so cookies and site data are kept in memory only.
-    static let isIsolated = isRunningTests || overrideDirectory != nil
-
     /// `~/Library/Application Support/Base`, a scratch folder when overridden, or a throwaway
     /// directory under tests so a test run never reads or writes the user's real data.
     static let supportDirectory: URL = {

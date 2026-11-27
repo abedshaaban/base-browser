@@ -1,6 +1,5 @@
 import AppKit
 import CryptoKit
-import WebKit
 
 /// Finds site icons and keeps them per site, in memory and on disk, so restored tabs have their
 /// icon before they are loaded again.
@@ -43,25 +42,6 @@ final class FaviconLoader {
         guard !misses.contains(key), let file = file(for: key), let image = NSImage(contentsOf: file) else { return nil }
         images[key] = image
         return image
-    }
-
-    func favicon(for webView: WKWebView, isPrivate: Bool) async -> NSImage? {
-        guard let pageURL = webView.url, let key = Self.key(for: pageURL) else { return nil }
-        if !isPrivate {
-            if let image = cached(for: pageURL) { return image }
-            if misses.contains(key) { return nil }
-            if let running = inFlight[key] { return await running.value }
-        }
-
-        let script = """
-        (() => {
-          const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]')];
-          const best = links.find(l => (l.sizes && l.sizes.value || '').includes('32')) || links[0];
-          return best ? best.href : null;
-        })()
-        """
-        let href = try? await webView.evaluateJavaScript(script) as? String
-        return await favicon(forPage: pageURL, iconAddresses: [href.flatMap(URL.init(string:))].compactMap(\.self), isPrivate: isPrivate)
     }
 
     /// The icon for a page, given the icon addresses the page itself named (tried in order, then

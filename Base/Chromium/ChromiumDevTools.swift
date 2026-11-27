@@ -18,15 +18,14 @@ enum ChromiumDevTools {
     /// Opens the tools (or brings the keyboard to them), on `panel` when one is given and on the
     /// panel they were last on otherwise.
     static func show(_ panel: Panel? = nil, in store: BrowserStore) {
-        guard let tab = store.selectedTab else { return }
-        let page = store.page(for: tab)
+        guard let tab = store.selectedTab, let page = store.page(for: tab) else { return }
         if let panel { page.showDevToolsPanel(panel.rawValue) } else { page.showDevTools() }
     }
 
     /// Opens the tools and lets the user pick an element in the page with the pointer.
     static func pickElement(in store: BrowserStore) {
         guard let tab = store.selectedTab else { return }
-        store.page(for: tab).pickElementInDevTools()
+        store.page(for: tab)?.pickElementInDevTools()
     }
 
     /// Closes a tab's tools and hands the keyboard back to its page.

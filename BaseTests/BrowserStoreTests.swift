@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Base
 
-/// The tab / space / profile engine. No web views are created: tabs opened selected stay suspended.
+/// The tab / space / profile engine. No pages are created: Chromium doesn't run under tests, so tabs stay suspended.
 struct BrowserStoreTests {
     // MARK: Fresh state
 
@@ -101,16 +101,18 @@ struct BrowserStoreTests {
     @Test func recentlyClosedIsLongButOnlyTheLatestKeepTheirHistory() throws {
         let store = TestSupport.makeStore()
         let total = BrowserStore.recentlyClosedLimit + 20
+        let earlier = TabHistoryEntry(url: try TestSupport.url("https://site.test/start"), title: "Start")
         for index in 0..<total {
-            let tab = store.openTab(url: try TestSupport.url("https://site.test/\(index)"))
-            tab.pendingInteractionState = Data([1, 2, 3])
+            let url = try TestSupport.url("https://site.test/\(index)")
+            let history = TabHistory(back: [earlier], current: TabHistoryEntry(url: url, title: ""), forward: [])
+            let tab = TestSupport.insertTab(url: url, history: history, in: store)
             store.close(tab)
         }
         #expect(store.recentlyClosed.count == BrowserStore.recentlyClosedLimit)
         #expect(store.recentlyClosed.first?.url?.lastPathComponent == "\(total - 1)")
-        let withHistory = store.recentlyClosed.prefix { $0.interactionState != nil }.count
+        let withHistory = store.recentlyClosed.prefix { $0.history != nil }.count
         #expect(withHistory == BrowserStore.recentlyClosedWithHistory)
-        #expect(store.recentlyClosed.dropFirst(withHistory).allSatisfy { $0.interactionState == nil })
+        #expect(store.recentlyClosed.dropFirst(withHistory).allSatisfy { $0.history == nil })
         // An empty tab has nothing to come back to.
         store.close(store.openTab(url: nil))
         #expect(store.recentlyClosed.count == BrowserStore.recentlyClosedLimit)
@@ -124,16 +126,16 @@ struct BrowserStoreTests {
         let store = TestSupport.makeStore()
         let tabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/", "https://c.test/"], in: store)
         let space = store.activeSpace
-        store.togglePin(tabs[0])
-        store.togglePin(tabs[2])
-        #expect(space.pinnedURLs == ["https://a.test/", "https://c.test/"])
+        store.pinToTop(tabs[0])
+        store.pinToTop(tabs[2])
+        #expect(store.favoriteURLs == ["https://a.test/", "https://c.test/"])
         #expect(space.tabURLs == ["https://b.test/"])
-        #expect(space.isPinned(tabs[0]))
+        #expect(store.isFavorite(tabs[0]))
 
         store.togglePin(tabs[0])
-        #expect(space.pinnedURLs == ["https://c.test/"])
+        #expect(store.favoriteURLs == ["https://c.test/"])
         #expect(space.tabURLs == ["https://a.test/", "https://b.test/"])
-        #expect(space.allTabs.count == 3)
+        #expect(store.tabs(in: space).count == 3)
     }
 
     @Test func dragReorderClampsToListBounds() throws {
@@ -143,10 +145,10 @@ struct BrowserStoreTests {
         store.moveTab(tabs[2], pinned: false, to: 99)
         #expect(space.tabURLs == ["https://b.test/", "https://a.test/", "https://c.test/"])
         store.moveTab(tabs[2], pinned: true, to: -5)
-        #expect(space.pinnedURLs == ["https://c.test/"])
+        #expect(store.favoriteURLs == ["https://c.test/"])
         #expect(space.tabURLs == ["https://b.test/", "https://a.test/"])
         store.moveTab(tabs[2], pinned: false, to: 1)
-        #expect(space.pinnedTabs.isEmpty)
+        #expect(store.favorites.isEmpty)
         #expect(space.tabURLs == ["https://b.test/", "https://c.test/", "https://a.test/"])
     }
 
@@ -261,41 +263,25 @@ struct BrowserStoreTests {
     @Test func switchingASpacesProfileKeepsItsTabs() throws {
         let store = TestSupport.makeStore()
         let space = store.activeSpace
-        let tabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/"], in: store)
-        store.togglePin(tabs[0])
+        let personal = space.profileID
+        let tabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/", "https://c.test/"], in: store)
+        store.pinToTop(tabs[0])
+        store.pinToSpace(tabs[2])
+        store.select(tabs[1])
         let work = store.addProfile(name: "Work")
 
         store.setProfile(work.id, for: space)
         #expect(space.profileID == work.id)
-        #expect(space.pinnedTabs.map(\.id) == [tabs[0].id])
+        #expect(space.pinnedListTabs.map(\.id) == [tabs[2].id])
         #expect(space.tabs.map(\.id) == [tabs[1].id])
         #expect(space.allTabs.allSatisfy { $0.profileID == work.id })
-        #expect(space.selectedTab?.id == tabs[1].id)
+        #expect(store.selectedTab(in: space)?.id == tabs[1].id)
+        // A favorite isn't the space's: it keeps the profile it was pinned in.
+        #expect(store.favorites.map(\.id) == [tabs[0].id])
+        #expect(store.favorites.first?.profileID == personal)
 
         store.setProfile(UUID(), for: space) // unknown profile: ignored
         #expect(space.profileID == work.id)
-    }
-
-    // MARK: Lifecycle events (the extension host depends on these)
-
-    @Test func tabEventsFireInOrder() throws {
-        let store = TestSupport.makeStore()
-        var log: [String] = []
-        store.tabEventObservers.append { event in
-            switch event {
-            case .opened(let tab): log.append("opened \(tab.url?.host() ?? "-")")
-            case .closed(let tab): log.append("closed \(tab.url?.host() ?? "-")")
-            case .activated(let tab, let previous): log.append("activated \(tab.url?.host() ?? "-") from \(previous?.url?.host() ?? "-")")
-            }
-        }
-        let tabs = try TestSupport.openTabs(["https://a.test/", "https://b.test/"], in: store)
-        store.select(tabs[1]) // already selected: no event
-        store.close(tabs[1])
-        #expect(log == [
-            "opened a.test", "activated a.test from -",
-            "opened b.test", "activated b.test from a.test",
-            "closed b.test",
-        ])
     }
 
     // MARK: Auto-archive
@@ -305,13 +291,13 @@ struct BrowserStoreTests {
         let defaults = try TestSupport.makeDefaults()
         defaults.set(12, forKey: DefaultsKey.archiveAfterHours)
         let tabs = try TestSupport.openTabs(["https://pinned.test/", "https://stale.test/", "https://selected.test/"], in: store)
-        store.togglePin(tabs[0])
+        store.pinToTop(tabs[0])
 
         store.runMaintenance(now: Date.now.addingTimeInterval(11 * 3600), defaults: defaults)
-        #expect(store.activeSpace.allTabs.count == 3)
+        #expect(store.tabs(in: store.activeSpace).count == 3)
 
         store.runMaintenance(now: Date.now.addingTimeInterval(13 * 3600), defaults: defaults)
-        #expect(store.activeSpace.pinnedURLs == ["https://pinned.test/"])
+        #expect(store.favoriteURLs == ["https://pinned.test/"])
         #expect(store.activeSpace.tabURLs == ["https://selected.test/"])
         #expect(store.recentlyClosed.map(\.url?.absoluteString) == ["https://stale.test/"])
     }
@@ -330,13 +316,13 @@ struct BrowserStoreTests {
     @Test func closingOtherTabsKeepsPinnedOnesAndSelectsTheSurvivor() throws {
         let store = TestSupport.makeStore()
         let tabs = try TestSupport.openTabs(["https://pinned.test/", "https://a.test/", "https://keep.test/", "https://b.test/"], in: store)
-        store.togglePin(tabs[0])
+        store.pinToTop(tabs[0])
         #expect(store.selectedTab?.id == tabs[3].id)
 
         #expect(store.hasOtherTabs(than: tabs[2]))
         store.closeOtherTabs(keeping: tabs[2])
         #expect(store.activeSpace.tabURLs == ["https://keep.test/"])
-        #expect(store.activeSpace.pinnedURLs == ["https://pinned.test/"])
+        #expect(store.favoriteURLs == ["https://pinned.test/"])
         #expect(store.selectedTab?.id == tabs[2].id)
         #expect(!store.hasOtherTabs(than: tabs[2]))
         // They can still be brought back one by one.

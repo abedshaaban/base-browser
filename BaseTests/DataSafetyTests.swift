@@ -126,12 +126,9 @@ struct SessionSafetyTests {
         let home = store.activeSpace
         let work = store.addSpace(name: "Work")
         try TestSupport.openTabs(["https://one.test/", "https://two.test/"], in: store, space: work)
-        var closed: [String] = []
-        store.tabEventObservers.append { if case .closed(let tab) = $0 { closed.append(tab.url?.host() ?? "") } }
 
         store.deleteSpace(work)
         #expect(store.spaces.map(\.id) == [home.id])
-        #expect(Set(closed) == ["one.test", "two.test"])
         #expect(Set(store.recentlyClosed.compactMap { $0.url?.host() }) == ["one.test", "two.test"])
     }
 
@@ -150,13 +147,14 @@ struct SessionSafetyTests {
 
     @Test func movingATabKeepsItsHistory() throws {
         let store = TestSupport.makeStore()
-        let tab = store.openTab(url: try TestSupport.url("https://a.test/"))
-        tab.pendingInteractionState = Data([9, 9])
+        let url = try TestSupport.url("https://a.test/")
+        let earlier = TabHistoryEntry(url: try TestSupport.url("https://a.test/start"), title: "Start")
+        let tab = TestSupport.insertTab(url: url, history: TabHistory(back: [earlier], current: TabHistoryEntry(url: url, title: ""), forward: []), in: store)
         tab.title = "Page A"
         let work = store.addSpace(name: "Work")
         store.move(tab, to: work)
         let moved = try #require(work.tabs.first)
-        #expect(moved.pendingInteractionState == Data([9, 9]))
+        #expect(moved.savedBack == [earlier])
         #expect(moved.title == "Page A")
     }
 

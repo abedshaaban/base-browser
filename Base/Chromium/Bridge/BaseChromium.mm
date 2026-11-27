@@ -114,6 +114,40 @@ CefRefPtr<CefRequestContextHandler> NewProfileHandler();
 void ProfileWasOpened(NSString *folder);
 NSString *ProfileFolderFor(NSString *profilePath);
 
+// Extensions: what Base asked Chromium to load at start, and what it did hand over (see
+// `UsableExtensionFolders`). Chromium only takes extensions in when it starts.
+NSArray<NSString *> *gRequestedExtensionFolders = @[];
+NSString *gExtensionsRoot = nil;
+NSArray<NSString *> *gLoadedExtensionFolders = @[];
+
+/// The path with every link followed, or nil when nothing is there.
+NSString *RealPath(NSString *path) {
+    if (path.length == 0) return nil;
+    char resolved[PATH_MAX];
+    if (realpath(path.fileSystemRepresentation, resolved) == nullptr) return nil;
+    return [NSFileManager.defaultManager stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
+}
+
+/// Security: the extension folders that may go on Chromium's command line. Only folders that
+/// exist inside Base's own Extensions folder, so nothing else on the Mac can be passed off as an
+/// extension. Chromium splits the list at commas, so a path with one in it is left out rather than
+/// read as two. Real paths: Chromium names an unpacked extension after the path it was given.
+NSArray<NSString *> *UsableExtensionFolders() {
+    NSString *root = RealPath(gExtensionsRoot);
+    if (root == nil) return @[];
+    NSString *inside = [root stringByAppendingString:@"/"];
+    NSMutableArray<NSString *> *usable = [NSMutableArray array];
+    for (NSString *folder in gRequestedExtensionFolders) {
+        if (![folder hasPrefix:@"/"] || [folder containsString:@","]) continue;
+        NSString *real = RealPath(folder);
+        BOOL isDirectory = NO;
+        if (real == nil || [real containsString:@","] || ![real hasPrefix:inside]) continue;
+        if (![NSFileManager.defaultManager fileExistsAtPath:real isDirectory:&isDirectory] || !isDirectory) continue;
+        if (![usable containsObject:real]) [usable addObject:real];
+    }
+    return usable;
+}
+
 }  // namespace
 
 // MARK: - Message pump
@@ -208,7 +242,9 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
         // Security: Base passes Chromium no command line of its own, so none of these can be set
         // today. They are taken out all the same, because each one switches a protection off: the
         // sandbox, the same-origin rules, certificate checks, the permission questions, or it opens
-        // a port any program on this Mac could drive the browser through.
+        // a port any program on this Mac could drive the browser through. "load-extension" would
+        // run code from any folder in every page: whatever came in is dropped, and Base's own list
+        // of installed extensions is put in its place below.
         static const char *const kUnsafeSwitches[] = {
             "remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address", "remote-allow-origins",
             "no-sandbox", "disable-gpu-sandbox", "disable-web-security", "disable-site-isolation-trials",
@@ -218,6 +254,12 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
             "host-rules", "host-resolver-rules", "load-extension", "enable-automation",
         };
         for (const char *name : kUnsafeSwitches) command_line->RemoveSwitch(name);
+        // Extensions installed in Base (see `setExtensionFolders:inside:`). Chromium loads them into
+        // every profile with a folder; private windows have none, and extensions stay off there.
+        gLoadedExtensionFolders = UsableExtensionFolders();
+        if (gLoadedExtensionFolders.count > 0) {
+            command_line->AppendSwitchWithValue("load-extension", ToCefString([gLoadedExtensionFolders componentsJoinedByString:@","]));
+        }
         // Chromium encrypts cookies with a key it keeps in the keychain. macOS ties that key to the
         // app's signature, and Base is signed ad hoc, so every new build would bring up a keychain
         // prompt. Until Base has a real signing identity the key is a fixed one instead, which
@@ -267,6 +309,7 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
 - (void)browserClosed;
 - (CefRefPtr<CefClient>)client;
 - (void)mediaAccessChangedCamera:(BOOL)camera microphone:(BOOL)microphone;
+- (void)contentWantsSize:(NSSize)size;
 // Pop-ups: Chromium makes the page itself and hands it over later (see OnBeforePopup).
 - (void)willBeAdopted;
 - (void)adoptionFailed;
@@ -557,8 +600,8 @@ void ForgetPermissionAnswers(CefRefPtr<CefRequestContext> context) {
 /// Session: plain-http sites. Chromium tries https first for an http address and goes back to http
 /// when that fails. With "Always use secure connections" on (Chromium's default now) it stops there
 /// with a warning page of its own instead, which Base can't show (its error page would stand in
-/// for it, saying the page was "blocked"). Base keeps the way it works on WebKit: the http page
-/// loads, and the address field calls it not secure. The silent upgrade to https stays.
+/// for it, saying the page was "blocked"). In Base the http page loads, and the address field
+/// calls it not secure. The silent upgrade to https stays.
 void LoadPlainHttpSites(CefRefPtr<CefRequestContext> context) {
     CefRefPtr<CefValue> no = CefValue::Create();
     no->SetBool(false);
@@ -722,6 +765,13 @@ class PageClient : public CefClient,
 
     void OnMediaAccessChange(CefRefPtr<CefBrowser> browser, bool has_video_access, bool has_audio_access) override {
         [page_ mediaAccessChangedCamera:has_video_access microphone:has_audio_access];
+    }
+
+    bool OnAutoResize(CefRefPtr<CefBrowser> browser, const CefSize &new_size) override {
+        // Only the page's owner decides how big its view is: Chromium would otherwise resize the
+        // window the page sits in.
+        [page_ contentWantsSize:NSMakeSize(new_size.width, new_size.height)];
+        return true;
     }
 
     // Context menu: Base draws its own, so Chromium's is always dismissed.
@@ -1237,8 +1287,8 @@ class PageClient : public CefClient,
                                    int port,
                                    const X509CertificateList &certificates,
                                    CefRefPtr<CefSelectClientCertificateCallback> callback) override {
-        // Security: a certificate from the keychain names its owner to the site. None is offered,
-        // as on WebKit; Chromium would otherwise bring up a chooser of its own.
+        // Security: a certificate from the keychain names its owner to the site. None is offered;
+        // Chromium would otherwise bring up a chooser of its own.
         callback->Select(nullptr);
         return true;
     }
@@ -2126,6 +2176,12 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     NSString *_devToolsCommand;
     // The element to inspect when the tools are opened again right after closing.
     CefPoint _devToolsPoint;
+
+    // Fitting the content: the sizes allowed, and who hears about the size wanted.
+    BOOL _fitsContent;
+    CefSize _fitMinimum;
+    CefSize _fitMaximum;
+    void (^_contentSizeHandler)(NSSize size);
 }
 
 - (instancetype)initWithProfilePath:(NSString *)profilePath {
@@ -2174,6 +2230,7 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _creating = NO;
     _adopting = NO;
+    if (_fitsContent && !_closed) browser->GetHost()->SetAutoResizeEnabled(true, _fitMinimum, _fitMaximum);
     if (_closed) {
         browser->GetHost()->CloseBrowser(true);
     } else if (_addressWhenCreated != nil) {
@@ -2790,6 +2847,23 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     if (frame) frame->ExecuteJavaScript(ToCefString(script), frame->GetURL(), 0);
 }
 
+- (void)fitContentBetween:(NSSize)minimum and:(NSSize)maximum handler:(void (^)(NSSize))handler {
+    _fitsContent = YES;
+    _fitMinimum = CefSize((int)minimum.width, (int)minimum.height);
+    _fitMaximum = CefSize((int)maximum.width, (int)maximum.height);
+    _contentSizeHandler = [handler copy];
+    if (_browser) _browser->GetHost()->SetAutoResizeEnabled(true, _fitMinimum, _fitMaximum);
+}
+
+- (void)contentWantsSize:(NSSize)size {
+    if (_closed || _contentSizeHandler == nil) return;
+    // After Chromium's call returns: resizing the view makes Chromium lay the page out again.
+    void (^handler)(NSSize) = _contentSizeHandler;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        handler(size);
+    });
+}
+
 - (void)close {
     [self closeDevTools];
     if (_closed) return;
@@ -2829,7 +2903,7 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     CefRefPtr<BaseCefApp> app = new BaseCefApp(true);
     gRunning = CefInitialize(mainArgs, settings, app, nullptr);
     // Security: another copy of Base already has this profile folder open and has been told to come
-    // forward. This copy must not go on with Safari's engine on the same data: it quits.
+    // forward. This copy must not go on with the same data: it quits.
     if (!gRunning && CefGetExitCode() == CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED) {
         NSLog(@"Base: already running with this profile folder; switched to that copy");
         exit(0);
@@ -3054,6 +3128,17 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     // Private pages from now on start in a new, empty context. The old one was never on disk; the
     // pages still closing keep it until the last of them has closed, then it is let go of.
     RetireContext("");
+}
+
++ (void)setExtensionFolders:(NSArray<NSString *> *)folders inside:(NSString *)root {
+    // Too late once Chromium has started: it has read its command line.
+    if (gRunning) return;
+    gRequestedExtensionFolders = [folders copy];
+    gExtensionsRoot = [root copy];
+}
+
++ (NSArray<NSString *> *)loadedExtensionFolders {
+    return gLoadedExtensionFolders;
 }
 
 + (NSString *)chromiumVersion {

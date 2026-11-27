@@ -7,10 +7,9 @@ struct BaseApp: App {
 
     init() {
         let store = BrowserStore()
-        // Extensions are built on WebKit's extension support; Chromium has no counterpart yet.
-        if PageEngine.current == .webKit { ExtensionHost.shared.install(into: store) }
         _store = State(initialValue: store)
         AppDelegate.store = store
+        ExtensionHost.shared.attach(store)
         Task.detached(priority: .utility) { TemporaryCopy.removeLeftovers() }
     }
 
@@ -31,7 +30,7 @@ struct BaseApp: App {
             BrowserCommands(store: store)
             DevelopCommands(store: store)
             CookieImportCommands(store: store)
-            ExtensionCommands(store: store)
+            ExtensionCommands()
             CommandBarCommands(store: store)
             BookmarkCommands(store: store)
         }
@@ -66,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.store?.saveNow()
         HistoryStore.shared.flush()
         ChromiumRuntime.shutdown()
-        // Last, so a restart (Settings → General) only opens the new copy after Chromium has stopped.
+        // Last, so a restart (Settings → Extensions) only opens the new copy after Chromium has stopped.
         Relaunch.openNewInstanceIfRequested()
     }
 
