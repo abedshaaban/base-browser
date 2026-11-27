@@ -66,6 +66,8 @@ final class DevToolsPlaceholder: NSView {
     /// The views whose moves move this one: everything it sits in.
     private var watched: [NSView] = []
     private weak var watchedWindow: NSWindow?
+    /// A place() is waiting for AppKit to finish moving the window (see `windowChanged`).
+    private var isPlacingAgain = false
 
     init(page: ChromiumPage) {
         self.page = page
@@ -115,11 +117,13 @@ final class DevToolsPlaceholder: NSView {
         if let watchedWindow {
             center.removeObserver(self, name: NSWindow.willBeginSheetNotification, object: watchedWindow)
             center.removeObserver(self, name: NSWindow.didEndSheetNotification, object: watchedWindow)
+            for name in Self.windowChanges { center.removeObserver(self, name: name, object: watchedWindow) }
         }
         watchedWindow = window
         guard let window else { return }
         center.addObserver(self, selector: #selector(sheetWillBegin), name: NSWindow.willBeginSheetNotification, object: window)
         center.addObserver(self, selector: #selector(sheetDidEnd), name: NSWindow.didEndSheetNotification, object: window)
+        for name in Self.windowChanges { center.addObserver(self, selector: #selector(windowChanged), name: name, object: window) }
         var view = superview
         while let current = view {
             current.postsFrameChangedNotifications = true
@@ -131,6 +135,27 @@ final class DevToolsPlaceholder: NSView {
 
     @objc private func ancestorMoved() {
         place()
+    }
+
+    /// The window moving or resizing on its own. The tools' window is a child window, which AppKit
+    /// moves along with its parent: while the window is resized from its left or top edge, it does so
+    /// after the tools have been placed for the new size, and they end up off by as much as the
+    /// window moved. Stage Manager can move the window without telling its children at all. So the
+    /// tools are placed again now and once more after AppKit is done.
+    private static let windowChanges: [Notification.Name] = [
+        NSWindow.didResizeNotification, NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification,
+        NSWindow.didChangeScreenNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification,
+    ]
+
+    @objc private func windowChanged() {
+        place()
+        // One more after AppKit is done, however many changes it reports meanwhile.
+        guard !isPlacingAgain else { return }
+        isPlacingAgain = true
+        DispatchQueue.main.async { [weak self] in
+            self?.isPlacingAgain = false
+            self?.place()
+        }
     }
 
     @objc private func sheetWillBegin() {
@@ -189,22 +214,93 @@ struct DevToolsSplit<Page: View>: View {
         Rectangle()
             .fill(Color(nsColor: .separatorColor))
             .frame(width: side == .right ? DevToolsDock.dividerThickness : nil, height: side == .bottom ? DevToolsDock.dividerThickness : nil)
-            .contentShape(Rectangle())
-            .pointerStyle(side == .right ? .columnResize : .rowResize)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { drag in
-                        if draggedSize == nil { sizeAtDragStart = size }
-                        let moved = side == .right ? drag.translation.width : drag.translation.height
-                        draggedSize = DevToolsDock.toolsSize(wanted: sizeAtDragStart - moved, available: available)
-                    }
-                    .onEnded { _ in
+            .overlay(
+                DevToolsDividerHandle(
+                    side: side,
+                    began: { sizeAtDragStart = size },
+                    moved: { moved in
+                        let wanted = DevToolsDock.toolsSize(wanted: sizeAtDragStart - moved, available: available)
+                        // Whole points: a fraction of a point's drag needs no new layout.
+                        if wanted.rounded() != draggedSize { draggedSize = wanted.rounded() }
+                    },
+                    ended: {
                         if let draggedSize {
                             if side == .right { width = draggedSize } else { height = draggedSize }
                         }
                         draggedSize = nil
                     }
+                )
             )
+    }
+}
+
+/// What takes the mouse on the divider. It is AppKit rather than a SwiftUI gesture and pointer
+/// style because the tools are a window of their own: while they have the keyboard, the browser
+/// window isn't key, and SwiftUI then shows no resize pointer and lets the first click only
+/// bring the window forward.
+struct DevToolsDividerHandle: NSViewRepresentable {
+    let side: DevToolsDock
+    let began: () -> Void
+    /// How far the divider has been dragged, towards the right or the bottom.
+    let moved: (Double) -> Void
+    let ended: () -> Void
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.side = side
+        view.began = began
+        view.moved = moved
+        view.ended = ended
+    }
+
+    final class HandleView: NSView {
+        var side = DevToolsDock.right
+        var began: () -> Void = {}
+        var moved: (Double) -> Void = { _ in }
+        var ended: () -> Void = {}
+        private var start: NSPoint?
+
+        private var cursor: NSCursor { side == .right ? .columnResize : .rowResize }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for area in trackingAreas { removeTrackingArea(area) }
+            // Always, not only in the key window: the tools usually have the keyboard.
+            let options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved, .cursorUpdate]
+            addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self))
+        }
+
+        override func cursorUpdate(with event: NSEvent) { cursor.set() }
+        override func mouseEntered(with event: NSEvent) { cursor.set() }
+        override func mouseMoved(with event: NSEvent) { cursor.set() }
+        override func mouseExited(with event: NSEvent) {
+            if start == nil { NSCursor.arrow.set() }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            start = event.locationInWindow
+            cursor.set()
+            began()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            let now = event.locationInWindow
+            // Window points grow upwards; the tools' height grows as the divider goes up.
+            moved(side == .right ? now.x - start.x : start.y - now.y)
+            cursor.set()
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            ended()
+            if !bounds.contains(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set() }
+        }
     }
 }
 

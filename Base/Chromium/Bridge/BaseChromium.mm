@@ -2507,7 +2507,26 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     if (self.devToolsHandler != nil) self.devToolsHandler(NO);
 }
 
-/// Takes the title bar and shadow off the tools' window so it can sit inside Base's window.
+/// Makes the tools' window borderless. A titled window, even with its title bar hidden, gets
+/// macOS's own rounded corners on all four sides (larger than the page area's on macOS 26), which
+/// can't be turned off; a borderless one has none, and `layOutDevTools` rounds just the corners the
+/// tools share with the page area. Chromium's window decides for itself whether it can take the
+/// keyboard, not from its style, so the tools still can. Returns NO, leaving it titled, if it then
+/// couldn't.
+static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
+    NSWindowStyleMask titled = window.styleMask;
+    window.styleMask = NSWindowStyleMaskBorderless;
+    if (!window.canBecomeKeyWindow) {
+        window.styleMask = titled;
+        return NO;
+    }
+    // Clear behind the content, so its rounded corners show the page area's edge, not a square.
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    return YES;
+}
+
+/// Takes the title bar, corners and shadow off the tools' window so it can sit inside Base's window.
 /// Chromium only gives the window out once it has finished making it, so this waits for that.
 - (void)setUpDevToolsWindow:(NSInteger)attempt {
     if (!_devToolsBrowser || _devToolsClosing || _devToolsWindow != nil) return;
@@ -2521,11 +2540,13 @@ class DevToolsCall : public CefDevToolsMessageObserver {
         }
         return;
     }
-    window.styleMask |= NSWindowStyleMaskFullSizeContentView;
-    window.titlebarAppearsTransparent = YES;
-    window.titleVisibility = NSWindowTitleHidden;
-    for (NSWindowButton button : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
-        [window standardWindowButton:button].hidden = YES;
+    if (!MakeDevToolsWindowBorderless(window)) {
+        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.titlebarAppearsTransparent = YES;
+        window.titleVisibility = NSWindowTitleHidden;
+        for (NSWindowButton button : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+            [window standardWindowButton:button].hidden = YES;
+        }
     }
     window.hasShadow = NO;
     window.movable = NO;
@@ -2562,19 +2583,22 @@ class DevToolsCall : public CefDevToolsMessageObserver {
         return;
     }
     NSRect frame = [parent convertRectToScreen:[anchor convertRect:anchor.bounds toView:nil]];
-    if (!NSEqualRects(window.frame, frame)) [window setFrame:frame display:YES];
+    // Chromium draws the tools on its own once their size changes; asking for a redraw here as
+    // well, many times a second while the divider is dragged, only made the drag lag.
+    if (!NSEqualRects(window.frame, frame)) [window setFrame:frame display:NO];
     NSView *content = window.contentView;
     content.wantsLayer = YES;
     CACornerMask corners = (CACornerMask)_devToolsCorners;
-    if (content.layer.contentsAreFlipped) {
+    CALayer *layer = content.layer;
+    if (layer.contentsAreFlipped) {
         // Corners are given with y growing upwards; this layer counts downwards.
         CACornerMask top = corners & (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
         CACornerMask bottom = corners & (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
         corners = (CACornerMask)((top >> 2) | (bottom << 2));
     }
-    content.layer.cornerRadius = _devToolsRadius;
-    content.layer.maskedCorners = corners;
-    content.layer.masksToBounds = _devToolsRadius > 0;
+    if (layer.cornerRadius != _devToolsRadius) layer.cornerRadius = _devToolsRadius;
+    if (layer.maskedCorners != corners) layer.maskedCorners = corners;
+    if (layer.masksToBounds != (_devToolsRadius > 0)) layer.masksToBounds = _devToolsRadius > 0;
     if (window.parentWindow != parent) {
         [window.parentWindow removeChildWindow:window];
         // A child window moves, hides and stays in front with the browser window.
