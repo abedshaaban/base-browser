@@ -31,9 +31,9 @@ Nothing needs sudo.
 
 Base's settings are shared between every copy of Base on the Mac, so the benchmark writes none. The ones that
 matter are given as launch arguments, which hold for that process only: `-suspendAfterMinutes 0` (every page
-stays loaded, whatever your own setting is; it is also Base's default) and `-setupCompleted YES` (the first-run
-assistant stays closed). Base's window opens at the size yours had last, and Chrome's is sized so that the
-page area inside it is the same; both sizes are in the notes under the table.
+stays loaded, whatever your own setting is; Base's default is an hour, far longer than a run) and
+`-setupCompleted YES` (the first-run assistant stays closed). Base's window opens at the size yours had last,
+and Chrome's is sized so that the page area inside it is the same; both sizes are in the notes under the table.
 
 ## What is measured
 

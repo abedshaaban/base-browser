@@ -84,7 +84,8 @@ esac
 
 # Say so when the Release build isn't of the code checked out: the figures would be for older code.
 RELEASE="build/Build/Products/Release/Base.app"
-if [ -d "$RELEASE" ] && command -v git >/dev/null; then
+# Not when another Base was pointed at with --base-app: that one is what gets measured.
+if [ -d "$RELEASE" ] && command -v git >/dev/null && [[ " $* " != *" --base-app "* ]]; then
     built="$(defaults read "$ROOT/$RELEASE/Contents/Info" CFBundleVersion 2>/dev/null)"
     current="$(git rev-list --count HEAD 2>/dev/null)"
     if [ -n "$built" ] && [ -n "$current" ] && [ "$built" != "$current" ]; then

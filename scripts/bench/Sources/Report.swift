@@ -46,8 +46,8 @@ struct Notes {
             lines.append("Page area: \(sizes.joined(separator: ", ")).\(same ? "" : " They differ, so the two drew different amounts of page.")")
         }
         lines.append(
-            "Base's suspending of idle tabs was off (launch argument -suspendAfterMinutes 0, also Base's default) and Chrome's Memory Saver "
-                + "was as a new profile has it; it lets tabs go only after far longer than a run. \(rendererCounts)"
+            "Base's suspending of idle tabs was off (launch argument -suspendAfterMinutes 0; by default Base suspends a tab "
+                + "after an hour) and Chrome's Memory Saver was as a new profile has it; it lets tabs go only after far longer than a run. \(rendererCounts)"
         )
         lines += visibilityNotes
         if bench.browsers.contains(where: { $0.id == .chrome }) {
