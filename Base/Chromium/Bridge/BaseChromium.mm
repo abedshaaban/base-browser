@@ -1699,6 +1699,15 @@ class BlockSetCookie : public CefSetCookieCallback {
     IMPLEMENT_REFCOUNTING(BlockSetCookie);
 };
 
+/// For a name lookup nobody waits for: Chromium wants someone to tell, Base only wants it done.
+class IgnoredResolve : public CefResolveCallback {
+   public:
+    void OnResolveCompleted(cef_errorcode_t result, const std::vector<CefString> &resolved_ips) override {}
+
+   private:
+    IMPLEMENT_REFCOUNTING(IgnoredResolve);
+};
+
 /// Settings every profile kept on disk gets as soon as Chromium has opened it.
 class ProfileHandler : public CefRequestContextHandler {
    public:
@@ -3263,6 +3272,15 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
     // Private pages from now on start in a new, empty context. The old one was never on disk; the
     // pages still closing keep it until the last of them has closed, then it is let go of.
     RetireContext("");
+}
+
+// MARK: Getting ready for a page
+
++ (void)lookUpHost:(NSString *)host profilePath:(NSString *)profilePath {
+    if (!gRunning || gQuitting || host.length == 0 || profilePath == nil) return;
+    // The profile's own context, the one its pages load in. Chromium takes an address and looks up
+    // the name in it; no request of any kind goes to the site.
+    ContextFor(profilePath)->ResolveHost(ToCefString([@"https://" stringByAppendingString:host]), new IgnoredResolve());
 }
 
 + (void)setExtensionFolders:(NSArray<NSString *> *)folders inside:(NSString *)root {

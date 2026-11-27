@@ -46,13 +46,27 @@ final class CommandBarModel {
     @ObservationIgnored private var commandMatches: [CommandBarItem] = []
     @ObservationIgnored private var bookmarkMatches: [Bookmark] = []
     @ObservationIgnored private var history: [HistoryEntry] = []
-    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var historyTask: Task<Void, Never>?
+
+    // Looking the site up ahead of Return (see `scheduleLookup`).
+    /// Looks a site's name up in a profile. The unit tests, which never start Chromium, put their own here.
+    @ObservationIgnored var lookUpHost: (_ host: String, _ profileID: UUID) -> Void
+    /// How long the text has to stay as it is before the site it names is looked up.
+    @ObservationIgnored var lookupDelay: Duration = .milliseconds(150)
+    @ObservationIgnored private(set) var lookupTask: Task<Void, Never>?
+    /// The sites looked up while this bar has been showing: each is looked up once.
+    @ObservationIgnored private var lookedUpHosts: Set<String> = []
 
     private static let maxItems = 8
 
     init(store: BrowserStore, mode: CommandBarState.Mode) {
         self.store = store
         self.mode = mode
+        lookUpHost = { [weak store] host, profileID in
+            // A private window has no profile folder, and never gets this far either.
+            guard let path = store?.chromiumProfilePath(for: profileID) else { return }
+            ChromiumRuntime.lookUpHost(host, profilePath: path)
+        }
         // The field is made with this text before `start` runs: editing the address starts from it.
         query = initialText
     }
@@ -99,6 +113,7 @@ final class CommandBarModel {
         if items.indices.contains(selection) {
             activate(selection)
         } else if let store, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            stopWaiting()
             store.dismissCommandBar()
             go(query, store: store)
         }
@@ -107,6 +122,7 @@ final class CommandBarModel {
     func activate(_ index: Int) {
         guard let store, items.indices.contains(index) else { return }
         let item = items[index]
+        stopWaiting()
         store.dismissCommandBar()
         switch item {
         case .open(_, let text), .search(_, let text): go(text, store: store)
@@ -118,11 +134,18 @@ final class CommandBarModel {
     }
 
     func cancel() {
-        historyTask?.cancel()
+        stopWaiting()
         store?.dismissCommandBar()
     }
 
     // MARK: Private
+
+    /// The bar is going away: history results still on their way are no longer wanted, and neither
+    /// is a lookup ahead of a page that is being asked for now, or not at all.
+    private func stopWaiting() {
+        historyTask?.cancel()
+        lookupTask?.cancel()
+    }
 
     private func go(_ input: String, store: BrowserStore) {
         if mode == .newTab { store.open(input: input) } else { store.navigate(input: input) }
@@ -174,6 +197,54 @@ final class CommandBarModel {
         result += commands
         items = Array(result.prefix(Self.maxItems))
         selection = selectedID.flatMap { id in items.firstIndex { $0.id == id } } ?? min(selection, max(items.count - 1, 0))
+        scheduleLookup()
+    }
+
+    // MARK: Looking the site up ahead of Return
+
+    /// Chrome's address bar gets in touch with the site it expects to open before Return is pressed.
+    /// Base does the part of that which the site can't see: once the text has stayed the same for a
+    /// moment, the name of the site the first row would open is looked up, in the profile the page
+    /// will load in. Only for a site the user has a bookmark for or has been to in that profile, so
+    /// a word that merely reads like an address is never sent to a name server; each site once per
+    /// showing of the bar; and never from a private window.
+    ///
+    /// What it buys, as measured with Chromium 158: the page still does a lookup of its own, which
+    /// Chromium doesn't answer from this one. But when nothing has been looked up for half a minute,
+    /// the next lookup first waits about 100 ms for the way to the name server to open again, and
+    /// this one does that waiting while the user is still typing. Right after another lookup it
+    /// gains nothing.
+    private func scheduleLookup() {
+        lookupTask?.cancel()
+        lookupTask = nil
+        guard let store, !store.isPrivate, case .open(let url, _)? = items.first,
+              let host = Self.hostToLookUp(in: url), !lookedUpHosts.contains(host) else { return }
+        // ⌘L starts on the address of the page that is showing, whose site was looked up to show it.
+        if mode == .editCurrentURL, store.selectedTab?.url?.host()?.lowercased() == host { return }
+        let profileID = targetProfileID(in: store)
+        let knownAs = HistoryStore.normalizedHost(of: url)
+        let delay = lookupDelay
+        lookupTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let bookmarks = self?.store?.bookmarks else { return }
+            var isKnown = bookmarks.hasPage(onHost: knownAs)
+            if !isKnown { isKnown = await HistoryStore.shared.hasVisited(host: knownAs, profileID: profileID) }
+            guard isKnown, !Task.isCancelled, let self, lookedUpHosts.insert(host).inserted else { return }
+            lookUpHost(host, profileID)
+        }
+    }
+
+    /// The profile the page will load in (see `go`): the new tab's, or that of the tab being sent elsewhere.
+    private func targetProfileID(in store: BrowserStore) -> UUID {
+        mode == .newTab ? store.activeSpace.profileID : store.selectedTab?.profileID ?? store.activeSpace.profileID
+    }
+
+    /// The name there is to look up in a web address: none when the host is a number or this Mac itself.
+    private static func hostToLookUp(in url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        let isNumber = host.contains(":") || host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
+        return isNumber || host == "localhost" || host.hasSuffix(".localhost") ? nil : host
     }
 
     private func matchTabs(_ tokens: [String]) -> [CommandBarItem] {

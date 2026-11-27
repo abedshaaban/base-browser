@@ -143,4 +143,158 @@ struct CommandBarModelTests {
         #expect(kinds(again) .contains("tab:forums.swift.test"))
         #expect(!kinds(again).contains("bookmark:Swift Forums"))
     }
+
+    // MARK: Looking the site up ahead of Return
+
+    /// What a model asked to have looked up: "host" per call, and the profile each was for.
+    private final class Lookups {
+        var hosts: [String] = []
+        var profiles: [UUID] = []
+    }
+
+    /// A model that notes its lookups instead of making them, and doesn't wait before one.
+    private func makeLookupModel(_ store: BrowserStore, mode: CommandBarState.Mode = .newTab) -> (CommandBarModel, Lookups) {
+        let lookups = Lookups()
+        let model = CommandBarModel(store: store, mode: mode)
+        model.lookupDelay = .zero
+        model.lookUpHost = { host, profileID in
+            lookups.hosts.append(host)
+            lookups.profiles.append(profileID)
+        }
+        model.start(actions: [])
+        return (model, lookups)
+    }
+
+    /// Waits for what a keystroke sets off: the history results, then the lookup they can lead to.
+    private func settle(_ model: CommandBarModel) async {
+        await model.historyTask?.value
+        await model.lookupTask?.value
+    }
+
+    private func type(_ text: String, into model: CommandBarModel) async {
+        model.update(text: text, allowCompletion: false)
+        await settle(model)
+    }
+
+    @Test func looksUpABookmarkedSiteOnceWhileItsAddressIsTyped() async throws {
+        let store = TestSupport.makeStore()
+        store.bookmarks.add(url: try TestSupport.url("https://docs.swift.test/guide"), title: "Guide")
+        let (model, lookups) = makeLookupModel(store)
+
+        await type("docs.swift.test", into: model)
+        #expect(lookups.hosts == ["docs.swift.test"])
+        #expect(lookups.profiles == [store.activeSpace.profileID])
+
+        // More of the same address, and the same address again: the site has been looked up.
+        await type("docs.swift.test/gu", into: model)
+        await type("https://docs.swift.test/guide", into: model)
+        #expect(lookups.hosts == ["docs.swift.test"])
+    }
+
+    @Test func looksUpASiteTheProfileHasBeenTo() async throws {
+        let store = TestSupport.makeStore()
+        let visited = "visited-\(UUID().uuidString.lowercased()).test"
+        let elsewhere = "elsewhere-\(UUID().uuidString.lowercased()).test"
+        HistoryStore.shared.record(url: try TestSupport.url("https://www.\(visited)/page"), title: "", profileID: store.activeSpace.profileID)
+        HistoryStore.shared.record(url: try TestSupport.url("https://\(elsewhere)/"), title: "", profileID: UUID())
+        let (model, lookups) = makeLookupModel(store)
+
+        // History files a site under its name without "www."; the name looked up is the one typed.
+        await type(visited, into: model)
+        await type("www.\(visited)", into: model)
+        #expect(lookups.hosts == [visited, "www.\(visited)"])
+
+        // Another profile's visits don't make a site known in this one.
+        await type(elsewhere, into: model)
+        #expect(lookups.hosts.count == 2)
+    }
+
+    @Test func looksUpTheSiteAnAddressIsCompletedTo() async throws {
+        let store = TestSupport.makeStore()
+        let host = "completed-\(UUID().uuidString.lowercased()).test"
+        HistoryStore.shared.record(url: try TestSupport.url("https://\(host)/"), title: "", profileID: store.activeSpace.profileID)
+        let (model, lookups) = makeLookupModel(store)
+
+        // The completion arrives with the history results, and the lookup follows it.
+        model.update(text: String(host.prefix(14)), allowCompletion: true)
+        await settle(model)
+        #expect(model.completion == host)
+        #expect(lookups.hosts == [host])
+    }
+
+    @Test func neverLooksUpASiteTheUserHasNotBeenTo() async {
+        let (model, lookups) = makeLookupModel(TestSupport.makeStore())
+        await type("stranger-\(UUID().uuidString.lowercased()).test", into: model)
+        await type("how to tie a tie", into: model)
+        #expect(lookups.hosts.isEmpty)
+    }
+
+    @Test func neverLooksAnythingUpInAPrivateWindow() async throws {
+        let store = BrowserStore(stateURL: TestSupport.temporaryDirectory().appending(path: "state.json"), isPrivate: true)
+        store.bookmarks.add(url: try TestSupport.url("https://docs.swift.test/"), title: "Docs")
+        let (model, lookups) = makeLookupModel(store)
+        await type("docs.swift.test", into: model)
+        #expect(lookups.hosts.isEmpty)
+    }
+
+    @Test func waitsForTheTypingToPause() async throws {
+        let store = TestSupport.makeStore()
+        store.bookmarks.add(url: try TestSupport.url("https://docs.swift.test/"), title: "Docs")
+        store.bookmarks.add(url: try TestSupport.url("https://blog.swift.test/"), title: "Blog")
+        let (model, lookups) = makeLookupModel(store)
+        model.lookupDelay = .milliseconds(20)
+
+        // Replaced before the wait is over: only what the text settles on is looked up.
+        model.update(text: "docs.swift.test", allowCompletion: false)
+        let overtaken = model.lookupTask
+        model.update(text: "blog.swift.test", allowCompletion: false)
+        await overtaken?.value
+        await settle(model)
+        #expect(lookups.hosts == ["blog.swift.test"])
+    }
+
+    @Test func aPageAskedForIsNotLookedUpAsWell() async throws {
+        let store = TestSupport.makeStore()
+        store.bookmarks.add(url: try TestSupport.url("https://docs.swift.test/"), title: "Docs")
+        let (model, lookups) = makeLookupModel(store)
+        model.lookupDelay = .milliseconds(20)
+
+        model.update(text: "docs.swift.test", allowCompletion: false)
+        let pending = model.lookupTask
+        model.activateSelection()
+        // Neither the lookup that was waiting nor one set off by history results arriving late.
+        await pending?.value
+        await settle(model)
+        #expect(store.selectedTab?.url?.absoluteString == "https://docs.swift.test")
+        #expect(lookups.hosts.isEmpty)
+    }
+
+    @Test func editingAnAddressLooksUpOtherSitesInTheTabsProfile() async throws {
+        let store = TestSupport.makeStore()
+        store.bookmarks.add(url: try TestSupport.url("https://docs.swift.test/"), title: "Docs")
+        store.bookmarks.add(url: try TestSupport.url("https://blog.swift.test/"), title: "Blog")
+        let tab = try TestSupport.openTabs(["https://docs.swift.test/page"], in: store)[0]
+
+        // ⌘L starts on the address of the page showing: that site has nothing left to look up.
+        let (model, lookups) = makeLookupModel(store, mode: .editCurrentURL)
+        await settle(model)
+        await type("docs.swift.test/other", into: model)
+        #expect(lookups.hosts.isEmpty)
+
+        await type("blog.swift.test", into: model)
+        #expect(lookups.hosts == ["blog.swift.test"])
+        #expect(lookups.profiles == [tab.profileID])
+    }
+
+    @Test func addressesThatNeedNoLookupAreLeftAlone() async throws {
+        let store = TestSupport.makeStore()
+        for address in ["http://localhost:3000/", "http://192.168.1.10/", "http://app.localhost/", "file:///tmp/page.html"] {
+            store.bookmarks.add(url: try TestSupport.url(address), title: "")
+        }
+        let (model, lookups) = makeLookupModel(store)
+        for text in ["localhost:3000", "192.168.1.10", "http://app.localhost/", "file:///tmp/page.html"] {
+            await type(text, into: model)
+        }
+        #expect(lookups.hosts.isEmpty)
+    }
 }

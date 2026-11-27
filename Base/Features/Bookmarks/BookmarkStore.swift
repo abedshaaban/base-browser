@@ -34,6 +34,11 @@ final class BookmarkStore {
         currentIndex.keys.contains(Bookmark.key(for: url))
     }
 
+    /// Whether any bookmark is a page on `host`, compared as history compares hosts (no "www.").
+    func hasPage(onHost host: String) -> Bool {
+        currentIndex.hosts.contains(host)
+    }
+
     /// Pages whose title or address contains every word, one per address.
     func search(_ tokens: [String], limit: Int) -> [Bookmark] {
         guard !tokens.isEmpty, limit > 0 else { return [] }
@@ -54,6 +59,7 @@ final class BookmarkStore {
         /// Lowercased "title address" per page, in step with `pages`.
         var haystacks: [String] = []
         var keys: Set<String> = []
+        var hosts: Set<String> = []
     }
 
     private var currentIndex: Index {
@@ -68,7 +74,10 @@ final class BookmarkStore {
                 } else {
                     built.pages.append(Entry(bookmark: bookmark, folderPath: path))
                     built.haystacks.append("\(bookmark.title) \(bookmark.url?.absoluteString ?? "")".lowercased())
-                    if let url = bookmark.url { built.keys.insert(Bookmark.key(for: url)) }
+                    if let url = bookmark.url {
+                        built.keys.insert(Bookmark.key(for: url))
+                        built.hosts.insert(HistoryStore.normalizedHost(of: url))
+                    }
                 }
             }
         }

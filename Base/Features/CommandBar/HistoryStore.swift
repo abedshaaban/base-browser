@@ -153,6 +153,19 @@ nonisolated final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Whether the profile has been to any page on `host` (as `normalizedHost` gives it).
+    func hasVisited(host: String, profileID: UUID) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                var found = false
+                query("SELECT 1 FROM visits WHERE profile_id = ? AND host = ? LIMIT 1", [.text(profileID.uuidString), .text(host)]) { _ in
+                    found = true
+                }
+                continuation.resume(returning: found)
+            }
+        }
+    }
+
     static func normalizedHost(of url: URL) -> String {
         let host = url.host()?.lowercased() ?? ""
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
