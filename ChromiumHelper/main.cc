@@ -90,8 +90,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     if (!listener) {
       return;
     }
-    listeners_[frame->GetIdentifier().ToString()] = listener;
-    Listen(context, listener);
+    // The browser's own addEventListener, taken now: later the page may have put its own in its
+    // place, and the listener is never handed to code of the page's.
+    CefRefPtr<CefV8Value> window = context->GetGlobal();
+    CefRefPtr<CefV8Value> add = window ? window->GetValue("addEventListener") : nullptr;
+    if (!add || !add->IsFunction()) {
+      return;
+    }
+    listeners_[frame->GetIdentifier().ToString()] = {listener, add};
+    Listen(context, listener, add);
   }
 
   void OnContextReleased(CefRefPtr<CefBrowser> browser,
@@ -120,7 +127,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
     if (!context || !context->Enter()) {
       return;
     }
-    Listen(context, found->second);
+    Listen(context, found->second.listener, found->second.add);
     context->Exit();
   }
 
@@ -134,10 +141,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
 
   /// Puts the listener on the frame's window, ahead of anything the page adds: it hears each
   /// event first, on its way down to the element, where no code of the page's can stop it.
-  static void Listen(CefRefPtr<CefV8Context> context, CefRefPtr<CefV8Value> listener) {
+  static void Listen(CefRefPtr<CefV8Context> context, CefRefPtr<CefV8Value> listener, CefRefPtr<CefV8Value> add) {
     CefRefPtr<CefV8Value> window = context->GetGlobal();
-    CefRefPtr<CefV8Value> add = window ? window->GetValue("addEventListener") : nullptr;
-    if (!add || !add->IsFunction()) {
+    if (!window) {
       return;
     }
     for (const char* type : kEditEvents) {
@@ -151,7 +157,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
 
   // The listener of each frame in this process, by the frame's identifier, for as long as the
   // frame's script context lives. Only touched on the page's main thread.
-  std::map<std::string, CefRefPtr<CefV8Value>> listeners_;
+  struct FrameListener {
+    CefRefPtr<CefV8Value> listener;
+    // The browser's addEventListener for the frame's window, as it was before any page code ran.
+    CefRefPtr<CefV8Value> add;
+  };
+  std::map<std::string, FrameListener> listeners_;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 
