@@ -138,6 +138,62 @@ BASE_SUPPORT_DIR=/tmp/base-scratch build/Build/Products/Debug/Base.app/Contents/
 This runs against a scratch profile in that folder: its own session and history, with Chromium's cookies and site
 data in a `Chromium` folder inside it.
 
+## Comparing with Chrome
+
+```sh
+make release                      # build what you want measured
+make bench                        # launch, memory and idle cost: about 12 minutes, behind your windows
+make bench ARGS="--quick"         # a two-minute pass to see it work
+make bench ARGS="--speedometer"   # also Speedometer 3.1; each window takes the screen for a few minutes
+make bench ARGS="--help"          # every option (--runs, --settle, --idle, --sites, --only, …)
+```
+
+`make bench` runs the Release build and Google Chrome side by side on this Mac and prints a table; every run goes
+to a JSON file in `build/bench/`. Both get a new, empty profile in a temporary folder and the same four pages
+(`scripts/bench/pages`, served from this Mac), open in a page area of the same size. It measures launch time to
+the first page loaded, the memory of the whole browser (physical footprint over all its processes, as Activity
+Monitor counts it), and what the open pages cost when left alone: CPU time, wake-ups and energy. Each is
+repeated, and the table gives the median and the range.
+
+Your own Base and Chrome, and their profiles, are not touched: the benchmark starts its own copies, in the
+background, and stops only those, however it ends. Arc, if it is open, is only read, and its row is marked as not
+comparable (it has your tabs). Nothing needs sudo, and no settings are written.
+
+A run on an Apple M2 Mac with 16 GB, with other work going on (so the times are on the slow side):
+
+```
+Base and Chrome on this Mac, 2026-11-28 00:48
+  Mac     Mac14,3, Apple M2, 16 GB, macOS 26.6.2 (Build 25G83), mains power, load 5.7
+  Base    0.1.0 (build 27), on Chromium 158.0.8127.89
+  Chrome  158.0.8127.38, on Chromium 158.0.8127.38
+
+LAUNCH  to the first page loaded, 5 launches each, new profile every time
+           median           range   first launch
+  Base     0.63 s   0.61 – 1.02 s         1.02 s
+  Chrome   0.54 s   0.53 – 1.18 s         1.18 s
+
+MEMORY  4 pages open, 30 s after they loaded, 3 runs each
+            memory          range   processes   after idle
+  Base      673 MB   620 – 678 MB          11       587 MB
+  Chrome    393 MB   336 – 394 MB          16       278 MB
+
+    of which   app itself   graphics         pages   extensions     services       other
+    Base            87 MB     115 MB   367 MB in 5   56 MB in 2   48 MB in 2           –
+    Chrome          81 MB      51 MB   157 MB in 6        17 MB   23 MB in 2   7 MB in 2
+
+IDLE  the same pages left alone for 60 s, 3 runs each
+           CPU per minute             range   of one core   wake-ups/s   energy (top)    power
+  Base            30.68 s   30.05 – 32.19 s        51.1 %          240           50.7   210 mW
+  Chrome           5.11 s     4.98 – 5.90 s         8.5 %           43            7.9    16 mW
+```
+
+Under the table come notes on what was and wasn't even between the two. In this run they point at the reason
+for Base's idle cost: all four of its pages still believed they were on screen, where Chrome had told three of
+its four that they were hidden. A page that isn't told keeps animating and running its timers at full rate.
+
+[scripts/bench/README.md](scripts/bench/README.md) says how each figure is taken, what the pages are, and how
+Speedometer's score is read back.
+
 ## Staying green
 
 ```sh
