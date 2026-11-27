@@ -230,13 +230,19 @@ private struct TrafficLightsVisibility: NSViewRepresentable {
             let visible = isTrafficLightsVisible
             if visible { buttons.forEach { $0.isHidden = false } }
             placeLights()
+            // Hiding or showing them, AppKit puts the zoom button back at its usual height without
+            // saying so (no frame notification): placed again once AppKit is done, and again when
+            // they are hidden, so they come back in place.
+            DispatchQueue.main.async { [weak self] in self?.placeLights() }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.2
                 buttons.forEach { $0.animator().alphaValue = visible ? 1 : 0 }
             } completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, !self.isTrafficLightsVisible else { return }
-                    buttons.forEach { $0.isHidden = true }
+                    guard let self else { return }
+                    if !self.isTrafficLightsVisible { buttons.forEach { $0.isHidden = true } }
+                    self.placeLights()
+                    DispatchQueue.main.async { [weak self] in self?.placeLights() }
                 }
             }
         }
