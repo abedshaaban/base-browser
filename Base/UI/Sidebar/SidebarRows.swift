@@ -133,7 +133,7 @@ struct SidebarTabRow: View {
         .onTapGesture { store.select(tab) }
         .pointerStyle(.link)
         .overlay { MiddleClickCatcher(action: close) }
-        .contextMenu { SidebarTabMenuItems(tab: tab, space: space) }
+        .contextMenu { SidebarTabMenuItems(tab: tab, space: space).systemAppearance() }
     }
 
     private func close() {
@@ -171,7 +171,7 @@ struct SidebarPinnedTile: View {
             .pointerStyle(.link)
             // Puts the page away, as ⌘W does: a favorite stays until it is unpinned or closed from its menu.
             .overlay { MiddleClickCatcher { store.dismiss(tab) } }
-            .contextMenu { SidebarTabMenuItems(tab: tab, space: space) }
+            .contextMenu { SidebarTabMenuItems(tab: tab, space: space).systemAppearance() }
             .help(tab.displayTitle)
     }
 }

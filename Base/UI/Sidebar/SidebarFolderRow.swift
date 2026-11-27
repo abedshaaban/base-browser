@@ -70,7 +70,7 @@ struct SidebarFolderRow: View {
         .onTapGesture(perform: clicked)
         // The name being edited shows the text cursor, as any text field does.
         .pointerStyle(isRenaming ? nil : .link)
-        .contextMenu { SidebarFolderMenuItems(folder: folder, space: space) }
+        .contextMenu { SidebarFolderMenuItems(folder: folder, space: space).systemAppearance() }
         .help(folder.name)
     }
 

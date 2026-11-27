@@ -99,7 +99,7 @@ private struct SpaceSwitcherIcon: View {
         .accessibilityLabel(space.name)
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityHint(isActive ? "Edits the space" : "Switches to the space")
-        .contextMenu { SpaceMenuItems(space: space) }
+        .contextMenu { SpaceMenuItems(space: space).systemAppearance() }
         .sidebarDragSpaceIcon(space)
         .animation(.snappy(duration: 0.2), value: isActive)
         .animation(.snappy(duration: 0.15), value: isDropTargeted)

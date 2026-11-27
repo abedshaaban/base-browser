@@ -169,28 +169,8 @@ private struct SidebarTopRowMenu: View {
     @State private var isHovered = false
 
     var body: some View {
-        let tab = store.selectedTab
-        let keys = ShortcutMap.current
         Menu {
-            if includesNavigation {
-                Button("Back", systemImage: "arrow.left") { tab?.goBack() }
-                    .keyboardShortcut(keys.keyboard(.back))
-                    .disabled(tab?.canGoBack != true)
-                Button("Forward", systemImage: "arrow.right") { tab?.goForward() }
-                    .keyboardShortcut(keys.keyboard(.forward))
-                    .disabled(tab?.canGoForward != true)
-                Divider()
-            }
-            if tab?.isLoading == true {
-                Button("Stop Loading", systemImage: "xmark") { tab?.stopLoading() }
-                    .keyboardShortcut(keys.keyboard(.stopLoading))
-            } else {
-                Button("Reload", systemImage: "arrow.clockwise") { tab?.reload() }
-                    .keyboardShortcut(keys.keyboard(.reload))
-                    .disabled(tab == nil)
-            }
-            Button("Toggle Sidebar", systemImage: "sidebar.left") { store.toggleSidebar() }
-                .keyboardShortcut(keys.keyboard(.toggleSidebar))
+            items.systemAppearance()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .medium))
@@ -205,6 +185,30 @@ private struct SidebarTopRowMenu: View {
         .fixedSize()
         .onHover { isHovered = $0 }
         .help("More")
+    }
+
+    @ViewBuilder private var items: some View {
+        let tab = store.selectedTab
+        let keys = ShortcutMap.current
+        if includesNavigation {
+            Button("Back", systemImage: "arrow.left") { tab?.goBack() }
+                .keyboardShortcut(keys.keyboard(.back))
+                .disabled(tab?.canGoBack != true)
+            Button("Forward", systemImage: "arrow.right") { tab?.goForward() }
+                .keyboardShortcut(keys.keyboard(.forward))
+                .disabled(tab?.canGoForward != true)
+            Divider()
+        }
+        if tab?.isLoading == true {
+            Button("Stop Loading", systemImage: "xmark") { tab?.stopLoading() }
+                .keyboardShortcut(keys.keyboard(.stopLoading))
+        } else {
+            Button("Reload", systemImage: "arrow.clockwise") { tab?.reload() }
+                .keyboardShortcut(keys.keyboard(.reload))
+                .disabled(tab == nil)
+        }
+        Button("Toggle Sidebar", systemImage: "sidebar.left") { store.toggleSidebar() }
+            .keyboardShortcut(keys.keyboard(.toggleSidebar))
     }
 }
 

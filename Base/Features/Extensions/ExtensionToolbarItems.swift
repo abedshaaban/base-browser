@@ -26,6 +26,7 @@ struct ExtensionToolbarItems: View {
                         ForEach(items.dropFirst(visible.count)) { item in
                             overflowEntry(for: item)
                         }
+                        .systemAppearance()
                     } label: {
                         Image(systemName: "puzzlepiece.extension")
                     }
@@ -117,7 +118,7 @@ private struct ExtensionActionButton: View {
         .help(item.tooltip)
         .accessibilityLabel(item.tooltip)
         .background(ExtensionAnchor(reference: anchor))
-        .contextMenu { ExtensionMenuItems(item: item, store: store, manage: manage) }
+        .contextMenu { ExtensionMenuItems(item: item, store: store, manage: manage).systemAppearance() }
     }
 
     private func click() {

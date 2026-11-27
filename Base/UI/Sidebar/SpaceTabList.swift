@@ -58,7 +58,7 @@ struct SpaceTabList: View {
         .scrollIndicators(.never)
         .sidebarDragSlot(.list, in: space)
         // Also the menu of the space's name, which has nothing of its own over this.
-        .contextMenu { SpaceMenuItems(space: space, inList: true) }
+        .contextMenu { SpaceMenuItems(space: space, inList: true).systemAppearance() }
         .confirmationDialog(deletingFolderTitle, isPresented: isDeletingFolder) {
             if let folder = deletingFolder {
                 Button("Close Tabs", role: .destructive) { deleteFolder(folder, closingTabs: true) }
@@ -138,7 +138,7 @@ struct SidebarFavoritesGrid: View {
         // Around the tiles too, the full width of the sidebar, as the space's list is.
         .contentShape(Rectangle())
         .sidebarDragFavoritesSlot(.grid)
-        .contextMenu { SpaceMenuItems(space: space, inList: true) }
+        .contextMenu { SpaceMenuItems(space: space, inList: true).systemAppearance() }
     }
 }
 

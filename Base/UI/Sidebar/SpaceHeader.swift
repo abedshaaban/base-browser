@@ -127,7 +127,7 @@ private struct SpaceHeaderMenuButton: View {
 
     var body: some View {
         Menu {
-            SpaceMenuItems(space: space, inList: true)
+            SpaceMenuItems(space: space, inList: true).systemAppearance()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 11, weight: .bold))

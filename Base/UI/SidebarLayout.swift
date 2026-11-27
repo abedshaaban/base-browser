@@ -115,16 +115,18 @@ struct SidebarLayout: View {
 
 extension EnvironmentValues {
     /// The system's appearance, inside the sidebar, which may have taken the other one for its
-    /// space's color (`SpaceTint.look`). Pop-overs from the sidebar are drawn by the system in its
-    /// appearance, so their contents use this one: see `systemAppearance()`.
-    @Entry var systemColorScheme: ColorScheme = .light
+    /// space's color (`SpaceTint.look`). Pop-overs and menus from the sidebar are drawn by the
+    /// system in its appearance, so their contents use this one: see `systemAppearance()`. Nil
+    /// outside the sidebar, where nothing has changed it.
+    @Entry var systemColorScheme: ColorScheme?
     /// What the sidebar looks like with the active space's color, for its accents (`showsAccent`).
     @Entry var sidebarLook = SpaceTint.Look(opacity: 0, isDark: false, background: 1)
 }
 
 extension View {
-    /// For a pop-over's contents shown from the sidebar: the system's appearance, as the pop-over
-    /// itself has, rather than the sidebar's.
+    /// For the contents of a pop-over or menu shown from the sidebar: the system's appearance, as
+    /// the pop-over or menu itself has, rather than the sidebar's. Without it a menu's icons take
+    /// the sidebar's ink, black on a dark menu over a light space. Changes nothing elsewhere.
     func systemAppearance() -> some View {
         modifier(SystemAppearance())
     }
@@ -146,10 +148,14 @@ private struct SystemAppearance: ViewModifier {
     @Environment(\.systemColorScheme) private var systemScheme
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.colorScheme, systemScheme)
-            // The system's label colors again, not the sidebar's ink.
-            .foregroundStyle(Color.primary, Color.secondary, Color.primary.opacity(0.3))
+        if let systemScheme {
+            content
+                .environment(\.colorScheme, systemScheme)
+                // The system's label colors again, not the sidebar's ink.
+                .foregroundStyle(Color.primary, Color.secondary, Color.primary.opacity(0.3))
+        } else {
+            content
+        }
     }
 }
 
