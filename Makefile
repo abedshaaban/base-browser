@@ -18,7 +18,7 @@ setup:
 	@git config core.hooksPath .githooks
 	@$(MAKE) --no-print-directory cef
 	@$(MAKE) --no-print-directory generate
-	@echo "Ready. Hooks: pre-commit runs lint, pre-push runs the tests."
+	@echo "Ready. Hooks: pre-commit runs lint, commit-msg checks messages (AGENTS.md), pre-push runs the tests."
 
 ## Fetch the pinned Chromium (CEF) into Vendor/cef: a 140 MB download the first time, nothing after
 ## that. Every build runs this too; the target is for doing it ahead of time or after a version change.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Turns away commit messages that credit an AI tool or mention agents (see AGENTS.md).
+# Comment lines (the ones git strips) are not checked. "User agent", the browser term, is fine.
+ai='claude|anthropic|openai|chatgpt|gpt-?[0-9]|copilot|gemini|cursor|codex|an? ai|ai'
+message=$(grep -v '^#' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/user[- ]agents*//g')
+
+if printf '%s\n' "$message" | grep -q -E \
+    "co-authored-by:.*($ai|noreply@anthropic)|(generated|created|written) (with|by) ($ai)([^a-z]|\$)|🤖|agent|ai-generated"; then
+    echo "commit-msg: the message credits an AI tool or mentions an agent. See AGENTS.md."
+    printf '%s\n' "$message" | grep -n -E "co-authored-by:|(generated|created|written) (with|by)|🤖|agent|ai-generated" | sed 's/^/  line /'
+    echo "Fix the message, or skip once with 'git commit --no-verify' if this is a false alarm."
+    exit 1
+fi

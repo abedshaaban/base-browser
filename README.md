@@ -130,7 +130,7 @@ make lint    # SwiftLint only (rules in .swiftlint.yml)
 make test    # unit tests only
 ```
 
-`make setup` points git at `.githooks/`: **pre-commit** lints the staged Swift files and **pre-push** runs `make check`.
+`make setup` points git at `.githooks/`: **pre-commit** lints the staged Swift files, **commit-msg** turns away messages that credit an AI tool or mention agents (see [AGENTS.md](AGENTS.md)), and **pre-push** runs `make check`.
 
 Compiler warnings fail the build (deprecations excepted), and a failing test stops the run within seconds
 (`scripts/run-tests.sh`) instead of waiting on Xcode.
