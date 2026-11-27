@@ -327,17 +327,27 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
 - (void)navigateForward:(BOOL)forward;
 // Page actions: find (see `findSelectedMatchAt:`)
 - (void)findSelectedMatchAt:(NSRect)rect;
+// Out of sight (see `ChromiumHostView`)
+- (void)viewCameOnScreen;
+- (void)loadingChanged:(BOOL)isLoading;
 @end
 
 /// The view a page lives in. Chromium adds its own view inside and this keeps it filling the space.
 @interface ChromiumHostView : NSView
 /// The page shown here. Nil for the view of a page's developer tools.
 @property (nonatomic, weak) ChromiumPage *page;
+/// Out of sight: whether anyone can see the view right now (see "Out of sight" below).
+@property (nonatomic, readonly) BOOL isOnScreen;
 @end
 
 @implementation ChromiumHostView {
     // The window whose first responder is being watched (see `takeKeyboardIfUnclaimed`).
     __weak NSWindow *_watchedWindow;
+    // Out of sight: hidden because the app is, and who AppKit left the keyboard with when the
+    // page had it (see `setHiddenWithApp:`).
+    BOOL _hiddenWithApp;
+    BOOL _hadKeyboard;
+    __weak NSResponder *_keyboardHolderWhileHidden;
 }
 
 static void *kFirstResponderContext = &kFirstResponderContext;
@@ -386,6 +396,8 @@ static void *kFirstResponderContext = &kFirstResponderContext;
 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
+    [self setHiddenWithApp:self.window != nil && NSApp.isHidden];
+    if (self.isOnScreen) [self.page viewCameOnScreen];
     [self takeKeyboardIfUnclaimed];
 }
 
@@ -410,6 +422,68 @@ static void *kFirstResponderContext = &kFirstResponderContext;
         if (current == nil || current.firstResponder != current || self.isHiddenOrHasHiddenAncestor) return;
         [self.page focus];
     });
+}
+
+// MARK: Out of sight
+//
+// Chromium slows down a page nobody can see (timers about once a second, no animation frames, a
+// renderer at low priority) once its own view, inside this one, learns that it is hidden. With a
+// page drawn into a view of Base's that happens in three ways: the view leaves the window (a tab
+// that isn't selected: see `ChromiumContainer`), the view or one around it is hidden, or
+// Chromium's own watch on macOS finds the window minimised, covered or on another desktop.
+// `CefBrowserHost::WasHidden` is for pages drawn off screen and does nothing here.
+// Two cases fall through, and are Base's to handle:
+// - The app is hidden (⌘H). Chromium's watch leaves alone a window that is merely not on screen:
+//   in Chrome the window reports that itself, and Base's window is not one of Chromium's. So this
+//   view hides with the app.
+// - A page that has never been on screen (a link opened in a background tab). Chromium takes no
+//   "hidden" for a page until it has seen it visible once: see `restOnceDrawnUnlessStartedHidden:`.
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(applicationDidHide:) name:NSApplicationDidHideNotification object:nil];
+        // Before the windows are back, so the page is there when they are; and after, for a view
+        // that came into the window in between.
+        [center addObserver:self selector:@selector(applicationIsBack:) name:NSApplicationWillUnhideNotification object:nil];
+        [center addObserver:self selector:@selector(applicationIsBack:) name:NSApplicationDidUnhideNotification object:nil];
+    }
+    return self;
+}
+
+- (void)applicationDidHide:(NSNotification *)notification {
+    [self setHiddenWithApp:self.window != nil];
+}
+
+- (void)applicationIsBack:(NSNotification *)notification {
+    [self setHiddenWithApp:NO];
+}
+
+/// Hides the view while the app is hidden, which is what tells Chromium. AppKit takes the keyboard
+/// away from a view it hides; the page gets it back when the app returns, unless something else
+/// was given it meanwhile.
+- (void)setHiddenWithApp:(BOOL)hides {
+    if (hides == _hiddenWithApp) return;
+    _hiddenWithApp = hides;
+    NSWindow *window = self.window;
+    if (hides) {
+        NSResponder *holder = window.firstResponder;
+        _hadKeyboard = holder == self || ([holder isKindOfClass:NSView.class] && [(NSView *)holder isDescendantOf:self]);
+        self.hidden = YES;
+        _keyboardHolderWhileHidden = _hadKeyboard ? window.firstResponder : nil;
+        return;
+    }
+    self.hidden = NO;
+    BOOL givesBack = _hadKeyboard && window != nil && window.firstResponder == _keyboardHolderWhileHidden;
+    _hadKeyboard = NO;
+    _keyboardHolderWhileHidden = nil;
+    if (givesBack) [self.page focus];
+}
+
+/// On screen as far as macOS can tell: in a window that is showing and not covered, and not hidden.
+- (BOOL)isOnScreen {
+    NSWindow *window = self.window;
+    return window != nil && window.isVisible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0 && !self.isHiddenOrHasHiddenAncestor;
 }
 
 // MARK: Input — gestures
@@ -1227,6 +1301,7 @@ class PageClient : public CefClient,
     // Load
 
     void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) override {
+        [page_ loadingChanged:isLoading];
         [page_.delegate chromiumPage:page_ didChangeLoading:isLoading canGoBack:canGoBack canGoForward:canGoForward];
     }
 
@@ -2172,6 +2247,52 @@ class DevToolsCall : public CefDevToolsMessageObserver {
 @implementation ChromiumHistory
 @end
 
+@implementation ChromiumRestTimer {
+    void (^_rest)(void);
+    NSTimeInterval _afterLoading;
+    BOOL _hasLoaded;
+}
+
+// Two seconds draws what a page loaded, also one that fills itself in by script afterwards. Half a
+// minute is for a page that never finishes loading; next to the hours a background tab stays open,
+// neither costs anything.
++ (NSTimeInterval)timeToDraw {
+    return 2;
+}
+
++ (NSTimeInterval)longestWait {
+    return 30;
+}
+
+- (instancetype)initAfterLoading:(NSTimeInterval)afterLoading atLatest:(NSTimeInterval)atLatest rest:(void (^)(void))rest {
+    if ((self = [super init])) {
+        _rest = [rest copy];
+        _afterLoading = afterLoading;
+        [self restAfter:atLatest];
+    }
+    return self;
+}
+
+- (void)restAfter:(NSTimeInterval)delay {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        void (^rest)(void) = self->_rest;
+        self->_rest = nil;
+        if (rest != nil) rest();
+    });
+}
+
+- (void)loadingFinished {
+    if (_hasLoaded || _rest == nil) return;
+    _hasLoaded = YES;
+    [self restAfter:_afterLoading];
+}
+
+- (void)cancel {
+    _rest = nil;
+}
+
+@end
+
 @implementation ChromiumPage {
     ChromiumHostView *_view;
     NSString *_profilePath;
@@ -2214,6 +2335,9 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     NSString *_devToolsCommand;
     // The element to inspect when the tools are opened again right after closing.
     CefPoint _devToolsPoint;
+
+    // Out of sight: waiting to tell Chromium that a page it has never shown is hidden.
+    ChromiumRestTimer *_restTimer;
 
     // Fitting the content: the sizes allowed, and who hears about the size wanted.
     BOOL _fitsContent;
@@ -2268,6 +2392,7 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _creating = NO;
     _adopting = NO;
+    [self restOnceDrawnUnlessStartedHidden:[ChromiumPage unhideViewsInside:content]];
     if (_fitsContent && !_closed) browser->GetHost()->SetAutoResizeEnabled(true, _fitMinimum, _fitMaximum);
     if (_closed) {
         browser->GetHost()->CloseBrowser(true);
@@ -2279,6 +2404,85 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     _focusWhenCreated = NO;
     // The view kept the keyboard for a page that was asked to take it before it existed.
     if (!_closed && _view.window != nil && _view.window.firstResponder == _view) [self focus];
+}
+
+// MARK: Out of sight
+
+/// A page that starts out of sight (a link opened in a background tab, a page made while the
+/// window is minimised) counts as visible to Chromium, and runs at full speed, until it has been
+/// on screen once. Left to load and draw first, it is then shown to Chromium that once, off screen,
+/// after which Chromium takes it for the hidden page it is. Not told sooner: a page hidden before
+/// it has drawn anything has nothing to show when its tab is selected, and stays blank until it
+/// has (most of a second for a heavy page). Drawn first, it comes up at once like any other tab.
+- (void)restOnceDrawnUnlessStartedHidden:(BOOL)startedHidden {
+    [_restTimer cancel];
+    _restTimer = nil;
+    // A page Chromium makes itself for a background tab (see `unhideViewsInside:`) it also starts
+    // hidden, and will take "visible" and "hidden" for from the first time its tab is selected.
+    if (startedHidden || _closed || _view.isOnScreen) return;
+    __weak ChromiumPage *weakSelf = self;
+    _restTimer = [[ChromiumRestTimer alloc] initAfterLoading:ChromiumRestTimer.timeToDraw atLatest:ChromiumRestTimer.longestWait rest:^{
+        [weakSelf restIfNeverShown];
+    }];
+}
+
+- (void)restIfNeverShown {
+    _restTimer = nil;
+    // On screen now: Chromium has seen it.
+    if (!_browser || _closed || _view.isOnScreen) return;
+    [ChromiumPage showOffScreenOnce:CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_browser->GetHost()->GetWindowHandle())];
+}
+
+- (void)viewCameOnScreen {
+    [_restTimer cancel];
+    _restTimer = nil;
+}
+
+- (void)loadingChanged:(BOOL)isLoading {
+    if (!isLoading) [_restTimer loadingFinished];
+}
+
++ (BOOL)unhideViewsInside:(NSView *)view {
+    BOOL wasHidden = NO;
+    for (NSView *inner in view.subviews) {
+        if (!inner.hidden) continue;
+        inner.hidden = NO;
+        wasHidden = YES;
+    }
+    return wasHidden;
+}
+
++ (void)showOffScreenOnce:(NSView *)view {
+    NSView *home = view.superview;
+    if (home == nil) return;
+    // Chromium counts a view as visible in any window it hasn't found covered or minimised, and
+    // it only looks at windows that are on screen. This one never is.
+    static NSWindow *window;
+    if (window == nil) {
+        window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
+                                             styleMask:NSWindowStyleMaskBorderless
+                                               backing:NSBackingStoreBuffered
+                                                 defer:YES];
+        window.releasedWhenClosed = NO;
+        window.excludedFromWindowsMenu = YES;
+        window.restorable = NO;
+    }
+    NSRect frame = view.frame;
+    NSArray<NSView *> *siblings = home.subviews;
+    NSUInteger index = [siblings indexOfObjectIdenticalTo:view];
+    NSView *above = index + 1 < siblings.count ? siblings[index + 1] : nil;
+    // Taking a view out of its window takes the keyboard from it.
+    NSWindow *homeWindow = home.window;
+    NSResponder *holder = homeWindow.firstResponder;
+    BOOL hadKeyboard = [holder isKindOfClass:NSView.class] && [(NSView *)holder isDescendantOf:view];
+    [window.contentView addSubview:view];
+    if (above != nil) {
+        [home addSubview:view positioned:NSWindowBelow relativeTo:above];
+    } else {
+        [home addSubview:view];
+    }
+    view.frame = frame;
+    if (hadKeyboard) [homeWindow makeFirstResponder:holder];
 }
 
 - (void)willBeAdopted {
@@ -2302,6 +2506,8 @@ class DevToolsCall : public CefDevToolsMessageObserver {
 
 - (void)browserClosed {
     _browser = nullptr;
+    [_restTimer cancel];
+    _restTimer = nil;
     // The tools have nothing left to inspect.
     [self closeDevTools];
     // Closed without being asked to: the page closed itself (window.close()).
@@ -2933,6 +3139,8 @@ static BOOL MakeDevToolsWindowBorderless(NSWindow *window) {
     [self closeDevTools];
     if (_closed) return;
     _closed = YES;
+    [_restTimer cancel];
+    _restTimer = nil;
     // A page still being created is closed as soon as it arrives (see browserCreated:).
     // One with downloads running stays, out of sight, until they are done (see PageClient::Close).
     if (_browser) _client->Close(_browser, _view);

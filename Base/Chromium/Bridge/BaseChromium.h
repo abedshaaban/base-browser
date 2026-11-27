@@ -235,6 +235,23 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)chromiumPageDidResetDialogs:(ChromiumPage *)page;
 @end
 
+/// Out of sight: gives a page that was made where nobody can see it time to load and draw, then
+/// runs `rest` once, on the main thread (see `+[ChromiumPage showOffScreenOnce:]`).
+@interface ChromiumRestTimer : NSObject
+/// `rest` runs `afterLoading` seconds after `loadingFinished` is first called, and `atLatest`
+/// seconds from now if the page still hasn't loaded by then.
+- (instancetype)initAfterLoading:(NSTimeInterval)afterLoading
+                        atLatest:(NSTimeInterval)atLatest
+                            rest:(void (^)(void))rest NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+- (void)loadingFinished;
+/// `rest` won't run any more: the page was seen, or is gone.
+- (void)cancel;
+/// The times pages get: to draw what they loaded, and to load at all.
+@property (class, nonatomic, readonly) NSTimeInterval timeToDraw;
+@property (class, nonatomic, readonly) NSTimeInterval longestWait;
+@end
+
 /// One web page: a view to put in a window, and the controls for what it shows.
 @interface ChromiumPage : NSObject
 /// `profilePath` is the folder for this page's cookies and site data; pages sharing a path share a
@@ -344,6 +361,22 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stopFindingKeepingSelection:(BOOL)keepSelection;
 /// Runs a script in one frame of the page (see `ChromiumContextInfo.frameIdentifier`).
 - (void)runJavaScript:(NSString *)script inFrame:(NSString *)frameIdentifier;
+
+// MARK: Out of sight
+// Chromium slows down the pages it knows nobody can see. `view` tells it: when it is taken out of
+// its window (a tab that isn't selected), and by hiding while the app is hidden. A page that has
+// never been on screen is told once it has loaded and drawn (see "Out of sight" in BaseChromium.mm).
+
+/// Lets Chromium see `view` (its own, inside a page's) as visible for a moment by passing it through
+/// a window that is never on screen, and puts it back where and as it was. Chromium takes no
+/// "hidden" for a page it has never seen visible; after this it does.
++ (void)showOffScreenOnce:(NSView *)view;
+/// Unhides what is directly inside `view` (Chromium's, inside a page's) and says whether anything
+/// was hidden. Chromium hands over a page it opened for a background tab (a script's window.open
+/// during a ⌘-click) with its own view hidden, for the browser to show when the tab is selected.
+/// Base selects a tab by putting the page's view in the window, which shows it only if nothing
+/// inside is hidden: left as it came, such a tab stays blank.
++ (BOOL)unhideViewsInside:(NSView *)view;
 
 // MARK: Fitting the content (extension pop-ups)
 /// Has Chromium lay the page out at the size its content wants, between `minimum` and `maximum`
