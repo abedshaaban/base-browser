@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Bottom row of the sidebar: one icon per space plus "+" to create one.
-/// Clicking the active space opens its editor; tabs dragged onto a space icon move to that space,
-/// and held there, the space opens (see `SidebarDrag`).
+/// Bottom row of the sidebar: one icon per space, centred in the sidebar as in Arc, and "+" at the
+/// end to create one. When there are more spaces than fit, the icons scroll sideways. Clicking the
+/// active space opens its editor; tabs dragged onto a space icon move to that space, and held there,
+/// the space opens (see `SidebarDrag`).
 struct SidebarSpaceSwitcher: View {
     @Environment(BrowserStore.self) private var store
     @Environment(SidebarState.self) private var state
@@ -10,17 +11,22 @@ struct SidebarSpaceSwitcher: View {
     var body: some View {
         @Bindable var state = state
         HStack(spacing: 4) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(store.spaces) { space in
-                        SpaceSwitcherIcon(space: space, isActive: space.id == store.activeSpaceID)
+            // As wide as "+", so the icons are centred in the sidebar rather than in what "+" leaves.
+            Color.clear.frame(width: Self.buttonWidth)
+            GeometryReader { area in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(store.spaces) { space in
+                            SpaceSwitcherIcon(space: space, isActive: space.id == store.activeSpaceID)
+                        }
                     }
+                    .padding(.horizontal, 2)
+                    // At least as wide as the row, so a few icons sit in its middle.
+                    .frame(minWidth: area.size.width, minHeight: area.size.height)
                 }
-                .padding(.horizontal, 2)
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollIndicators(.never)
-            .scrollBounceBehavior(.basedOnSize)
-            Spacer(minLength: 0)
             ToolbarIconButton(systemImage: "plus", help: ShortcutMap.current.hint("New Space", .newSpace)) {
                 store.presentSpaceEditor(.create)
             }
@@ -34,6 +40,9 @@ struct SidebarSpaceSwitcher: View {
             Text("Its tabs will be closed.")
         }
     }
+
+    /// The width of `ToolbarIconButton`.
+    private static let buttonWidth = 28.0
 
     private var deletionTitle: String {
         "Delete “\(space(id: state.deletingSpaceID)?.name ?? "Space")”?"
