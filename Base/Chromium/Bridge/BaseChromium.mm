@@ -270,6 +270,11 @@ class BaseCefApp : public CefApp, public CefBrowserProcessHandler {
         // phone over Bluetooth as soon as a site asks, with nothing on screen to say so. With the
         // APIs gone, sites see a browser without them and fall back to their password form.
         command_line->AppendSwitchWithValue("disable-blink-features", "WebAuth,WebBluetooth,WebUSB,WebHID,Serial");
+        // Chromium comes with extensions of its own that run in the background. The one this turns
+        // off is "Gemini in Chrome": Base has no place for it, and it kept a process of its own
+        // running (14 MB) in every profile from the moment the app opened. The PDF viewer is not
+        // of that kind and stays, and so do the extensions the user installs.
+        command_line->AppendSwitch("disable-component-extensions-with-background-pages");
         // Sound waits for the user, as in Chrome (no "autoplay-policy" switch): a page can't start
         // playing aloud before it has been clicked or typed in.
     }
