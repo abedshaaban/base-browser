@@ -38,7 +38,7 @@ struct Options: Codable {
       --idle SECONDS            how long idle cost is measured for (default 60)
       --sites URL,URL,…         open these sites instead of the pages in scripts/bench/pages
       --speedometer             also run Speedometer 3.1. Each browser's window comes to the front
-                                and must stay uncovered and untouched for a few minutes.
+                                and must stay uncovered and untouched for about a minute.
       --speedometer-iterations N  fewer than Speedometer's 10, for a faster, non-standard score
       --speedometer-background  run it without bringing windows forward: checks that it works,
                                 the scores are not valid

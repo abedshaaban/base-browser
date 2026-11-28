@@ -8,7 +8,7 @@ in the table can be trusted for what it is and no more.
 make release                         # build what you want measured
 make bench                           # launch, memory, idle cost: about 12 minutes, behind your windows
 make bench ARGS="--quick"            # a two-minute pass to see it work
-make bench ARGS="--speedometer"      # also Speedometer 3.1: takes the screen for a few minutes
+make bench ARGS="--speedometer"      # also Speedometer 3.1: takes the screen for a minute or two
 make bench ARGS="--help"             # every option
 ```
 
@@ -57,12 +57,14 @@ period (the figure Activity Monitor's Energy Impact is built from), and the proc
 the processes, as milliwatts. None of the energy figures include the screen.
 
 **Page speed** (`--speedometer`). Speedometer 3.1's score. A browser slows a page nobody can see, so each
-window has to be in front and uncovered for the few minutes a run takes: the script says so and counts down
+window has to be in front and uncovered for the run (under a minute each): the script says so and counts down
 before it takes the screen, and hands the screen back afterwards. A page on another site can't be read from
 outside, and Base has no remote-control port to ask through, so Speedometer's files are fetched from
 browserbench.org (once; they are kept in `build/bench/cache`) and served from this Mac with one short script
 added (`pages/speedometer-reporter.js`) that sends the score back when the run ends. That script also counts
-the seconds the page was hidden or its window not in use, and a score with any is marked NOT VALID.
+the seconds the page was hidden or its window not in use, and a score with any is marked NOT VALID, with
+the name of whatever was in front instead. A question from macOS that nobody has answered (a permission
+prompt, say) stays in front of every window and does exactly this; the note then says so.
 `--speedometer-background` runs it without bringing windows forward, to check that it works; those scores
 are always marked not valid.
 

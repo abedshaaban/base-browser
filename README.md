@@ -156,7 +156,7 @@ data in a `Chromium` folder inside it.
 make release                      # build what you want measured
 make bench                        # launch, memory and idle cost: about 12 minutes, behind your windows
 make bench ARGS="--quick"         # a two-minute pass to see it work
-make bench ARGS="--speedometer"   # also Speedometer 3.1; each window takes the screen for a few minutes
+make bench ARGS="--speedometer"   # also Speedometer 3.1; each window takes the screen for under a minute
 make bench ARGS="--help"          # every option (--runs, --settle, --idle, --sites, --only, …)
 ```
 
