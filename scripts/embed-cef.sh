@@ -25,12 +25,23 @@ mkdir -p "$DEST" "$DERIVED_FILE_DIR"
 # bundle breaks its signature.
 FRAMEWORK_STAMP="$DERIVED_FILE_DIR/cef-framework-$CONFIGURATION.version"
 
-# The framework: 350 MB, so only when the version changed. CEF ships it flat; macOS (and Xcode's
+# The framework: 300 MB, so only when the version changed. CEF ships it flat; macOS (and Xcode's
 # bundle check) want the versioned layout Chrome and Electron use, so it is laid out that way here.
-if [ ! -d "$FRAMEWORK/Versions/A" ] || [ "$(cat "$FRAMEWORK_STAMP" 2>/dev/null)" != "$VERSION" ]; then
+#
+# Chromium's own words (the menu on a text field, a form's "fill out this field", its error pages)
+# come in 220 language folders, 51 MB of them. Chromium picks among them by the languages the app
+# itself is in, and Base is in English only, so the rest were never read: only English is copied.
+# Which language a site answers in is another matter (the Accept-Language header) and doesn't change.
+LANGUAGES="en"
+FRAMEWORK_CONTENT="$VERSION languages=$LANGUAGES"
+if [ ! -d "$FRAMEWORK/Versions/A" ] || [ "$(cat "$FRAMEWORK_STAMP" 2>/dev/null)" != "$FRAMEWORK_CONTENT" ]; then
     rm -rf "$FRAMEWORK"
     mkdir -p "$FRAMEWORK/Versions/A"
-    rsync -a "$CEF/Release/Chromium Embedded Framework.framework/" "$FRAMEWORK/Versions/A/"
+    # "en" and its variants (en_GB, and the forms of address: en_FEMININE and so on).
+    rsync -a --include="Resources/$LANGUAGES.lproj/***" --include="Resources/${LANGUAGES}_*.lproj/***" --exclude='Resources/*.lproj/' \
+        "$CEF/Release/Chromium Embedded Framework.framework/" "$FRAMEWORK/Versions/A/"
+    [ -f "$FRAMEWORK/Versions/A/Resources/$LANGUAGES.lproj/locale.pak" ] \
+        || { echo "error: embed-cef: Chromium's $LANGUAGES language file wasn't copied; it can't start without it." >&2; exit 1; }
     ln -s "A" "$FRAMEWORK/Versions/Current"
     for item in "Chromium Embedded Framework" Libraries Resources; do
         ln -s "Versions/Current/$item" "$FRAMEWORK/$item"
@@ -39,7 +50,7 @@ if [ ! -d "$FRAMEWORK/Versions/A" ] || [ "$(cat "$FRAMEWORK_STAMP" 2>/dev/null)"
         codesign "${SIGN_ARGS[@]}" "$library"
     done
     codesign "${SIGN_ARGS[@]}" "$FRAMEWORK"
-    printf '%s' "$VERSION" >"$FRAMEWORK_STAMP"
+    printf '%s' "$FRAMEWORK_CONTENT" >"$FRAMEWORK_STAMP"
 fi
 
 # The helper program and the library it loads first, rebuilt when a source or the framework version

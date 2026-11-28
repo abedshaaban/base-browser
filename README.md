@@ -93,8 +93,11 @@ hash pinned in `scripts/fetch-cef.sh`, unpacked into `Vendor/cef` (about 400 MB,
 about a minute of compiling its wrapper library. Later builds skip all of that. `make clean` leaves `Vendor/`
 alone; `make clean-all` removes it too.
 
-Chromium makes the app big: `Base.app` is about 350 MB, of which 338 MB is the Chromium framework. The rest is
-Base itself (7 MB) and four small helper apps (1 MB each) that Chromium starts for pages, graphics and networking.
+Chromium makes the app big: `Base.app` is about 305 MB, of which 289 MB is the Chromium framework. The rest is
+Base itself (11 MB) and four small helper apps (1 MB each) that Chromium starts for pages, graphics and networking.
+The framework would be 50 MB bigger with all of Chromium's languages. Base is in English, and Chromium words its
+own text (a text field's menu, a form's "fill out this field") in the app's language, so only English is copied
+in (`LANGUAGES` in `scripts/embed-cef.sh`). The language sites answer in is not affected.
 
 Base and its helpers name the framework among the libraries they start with, as Chrome's do, instead of loading
 it once they are running: macOS then shares 13 MB of the framework's tables between all of them, where each
