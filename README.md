@@ -178,33 +178,33 @@ comparable (it has your tabs). Nothing needs sudo, and no settings are written.
 A run on an Apple M2 Mac with 16 GB:
 
 ```
-Base and Chrome on this Mac, 2026-11-28 12:26
-  Mac     Mac14,3, Apple M2, 16 GB, macOS 26.6.2 (Build 25G83), mains power, load 3.1
-  Base    0.1.0 (build 36), on Chromium 158.0.8127.89
+Base and Chrome on this Mac, 2026-11-28 14:51
+  Mac     Mac14,3, Apple M2, 16 GB, macOS 26.6.2 (Build 25G83), mains power, load 2.2
+  Base    0.1.0 (build 39), on Chromium 158.0.8127.89
   Chrome  158.0.8127.38, on Chromium 158.0.8127.38
 
 LAUNCH  to the first page loaded, 5 launches each, new profile every time
            median           range   first launch
-  Base     0.56 s   0.53 – 1.00 s         1.00 s
-  Chrome   0.55 s   0.52 – 1.07 s         1.07 s
+  Base     0.53 s   0.48 – 0.99 s         0.99 s
+  Chrome   0.49 s   0.48 – 0.88 s         0.88 s
 
 MEMORY  4 pages open, 30 s after they loaded, 3 runs each
             memory          range   processes   after idle
-  Base      349 MB   349 – 352 MB          11       261 MB
-  Chrome    348 MB   319 – 348 MB          13       290 MB
+  Base      323 MB   323 – 325 MB           9       262 MB
+  Chrome    388 MB   387 – 390 MB          16       268 MB
 
     of which   app itself   graphics         pages   extensions     services       other
-    Base            74 MB      49 MB   180 MB in 5   28 MB in 2   20 MB in 2           –
-    Chrome          82 MB      48 MB   169 MB in 6        17 MB   25 MB in 2   7 MB in 2
+    Base            73 MB      48 MB   184 MB in 5            –   20 MB in 2           –
+    Chrome          78 MB      48 MB   170 MB in 6   61 MB in 4   23 MB in 2   7 MB in 2
 
 IDLE  the same pages left alone for 60 s, 3 runs each
            CPU per minute           range   of one core   wake-ups/s   energy (top)   power
-  Base             3.38 s   1.66 – 3.59 s         5.6 %           34            5.1    9 mW
-  Chrome           6.79 s   5.36 – 6.91 s        11.3 %           50           10.8   12 mW
+  Base             3.45 s   3.24 – 3.98 s         5.8 %           32            5.3    7 mW
+  Chrome           5.72 s   5.65 – 7.49 s         9.5 %           36            8.8   13 mW
 ```
 
-Under the table come notes on what was and wasn't even between the two (Chrome's idle figures, for one, include
-housekeeping it does on a new profile).
+Under the table come notes on what was and wasn't even between the two, and on what the figures include (the
+components Chromium fetches in a new profile's first minutes, for one, in both browsers).
 
 Page speed is the one place Base is behind: Speedometer 3.1 gives it about 40 where Chrome gets about 45 on the
 same Mac. That is the Chromium build, not Base. CEF's own sample browser, from the same download, scores the same

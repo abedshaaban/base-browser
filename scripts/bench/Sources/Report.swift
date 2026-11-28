@@ -50,11 +50,10 @@ struct Notes {
                 + "after an hour) and Chrome's Memory Saver was as a new profile has it; it lets tabs go only after far longer than a run. \(rendererCounts)"
         )
         lines += visibilityNotes
-        if bench.browsers.contains(where: { $0.id == .chrome }) {
-            lines.append(
-                "Chrome does housekeeping on a new profile (component updates and the like) that Base has no part for; it is in Chrome's idle figures."
-            )
-        }
+        lines.append(
+            "A new profile sets Chromium to housekeeping in its first minutes, in Base as in Chrome (it fetches its components, tens of megabytes of them); "
+                + "that work is in the idle figures."
+        )
         lines.append("Both windows were opened behind your own. With a window in front and a page animating, idle cost is higher for both.")
         return lines
     }

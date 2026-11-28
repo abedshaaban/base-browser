@@ -102,8 +102,10 @@ not for comparing one day with another.
   run; Chrome's is left as a new profile has it, and acts only after a tab has been unused for much longer
   than a run lasts. The notes give the number of page processes before and after the idle period: a drop
   means pages were let go.
-- **Chrome's housekeeping.** On a new profile Chrome fetches component updates and the like in its first
-  minutes. Base has no such services. It is part of what Chrome costs when idle, and it is in the figures.
+- **Housekeeping on a new profile.** In its first minutes on a new profile Chromium fetches its components
+  (certificate and safety lists, the media decryption module: tens of megabytes). Base's Chromium does this as
+  Chrome's does, about a minute after launch, which is inside the idle period. It is in both sets of figures,
+  and a profile that has been used for a while costs less than the table says.
 - **Windows in the background.** Both browsers are measured as a browser left open behind other work. With a
   window in front and a page animating in it, both cost more.
 - **The rest of the Mac.** Other work on the Mac makes launch times and CPU figures noisy. The header gives
