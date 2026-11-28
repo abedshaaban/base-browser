@@ -266,11 +266,12 @@ struct OutOfSightTests {
         #expect(rests.times == 0)
     }
 
-    /// Long enough to draw what was loaded, short next to the hours a background tab stays open.
-    @Test func pagesGetAFewSecondsToDrawAndHalfAMinuteAtMost() {
+    /// Long enough to draw what was loaded, and no longer: a page that counts as on screen goes on
+    /// to fetch what it only fetches for a reader, and keeps it.
+    @Test func pagesGetASecondToDrawAndAFewAtMost() {
         #expect(ChromiumRestTimer.timeToDraw >= 1)
-        #expect(ChromiumRestTimer.timeToDraw <= 5)
+        #expect(ChromiumRestTimer.timeToDraw <= 2)
         #expect(ChromiumRestTimer.longestWait > ChromiumRestTimer.timeToDraw)
-        #expect(ChromiumRestTimer.longestWait <= 60)
+        #expect(ChromiumRestTimer.longestWait <= 10)
     }
 }

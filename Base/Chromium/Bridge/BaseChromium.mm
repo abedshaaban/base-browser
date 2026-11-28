@@ -2335,15 +2335,17 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     BOOL _hasLoaded;
 }
 
-// Two seconds draws what a page loaded, also one that fills itself in by script afterwards. Half a
-// minute is for a page that never finishes loading; next to the hours a background tab stays open,
-// neither costs anything.
+// A second draws what a page loaded, and five are for a page that goes on loading. No longer than
+// that: until it rests the page counts as on screen, and a site uses the time to fetch what it
+// only fetches for a reader (pictures further down, advertisements in frames of their own, video
+// previews). With two seconds after loading and thirty at most, five background tabs on news and
+// video sites held 350 MB more than they do now.
 + (NSTimeInterval)timeToDraw {
-    return 2;
+    return 1;
 }
 
 + (NSTimeInterval)longestWait {
-    return 30;
+    return 5;
 }
 
 - (instancetype)initAfterLoading:(NSTimeInterval)afterLoading atLatest:(NSTimeInterval)atLatest rest:(void (^)(void))rest {
