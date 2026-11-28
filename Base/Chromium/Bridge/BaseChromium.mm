@@ -152,8 +152,18 @@ NSArray<NSString *> *UsableExtensionFolders() {
 
 // MARK: - Message pump
 
-/// Gives Chromium time on the main run loop when it asks for it. Modelled on CEF's own sample
-/// (`MainMessageLoopExternalPump`): never re-enter, never wait longer than a frame.
+/// Gives Chromium time on the main run loop. Modelled on CEF's own sample
+/// (`MainMessageLoopExternalPump`): never re-enter, and never wait long between turns.
+///
+/// Chromium says when it has work (`OnScheduleMessagePumpWork`), but not always: a turn that ran
+/// out of its time with work left over, and work the main thread set itself for later, are not
+/// announced. So besides the turns Chromium asks for there is a turn on a timer, every 33 ms in the
+/// sample. That is 30 wake-ups a second for as long as the app is open, most of what an idle Base
+/// cost. Here the timer runs at that rate only while Chromium is doing something: when a second has
+/// gone by with nothing asked for, it slows down, and the first thing Chromium asks for brings it
+/// back. All an idle Base risks is that something Chromium's main thread left itself for later
+/// runs up to a quarter of a second late; anything a page, the network or the user sets off is
+/// asked for, and runs at once.
 @interface ChromiumPump : NSObject
 + (void)scheduleWorkAfter:(int64_t)milliseconds;
 + (void)stop;
@@ -165,13 +175,23 @@ static NSTimer *sTimer = nil;
 static BOOL sIsActive = NO;
 static BOOL sReentrancyDetected = NO;
 static BOOL sStopped = NO;
-static const int64_t kMaxDelay = 1000 / 30;
+/// Turns taken on the timer in a row, with nothing asked for by Chromium in between.
+static NSInteger sQuietTurns = 0;
+static const int64_t kBusyDelay = 1000 / 30;
 static const int64_t kPlaceholderDelay = INT32_MAX;
+
+/// How long to wait for the next turn when Chromium hasn't asked for one: 33 ms for the first
+/// second of quiet, 100 ms for the next five, then 250 ms.
+static int64_t LongestWait(void) {
+    if (sQuietTurns < 30) return kBusyDelay;
+    if (sQuietTurns < 80) return 100;
+    return 250;
+}
 
 + (void)scheduleWorkAfter:(int64_t)milliseconds {
     // Always later, even when already on the main thread: Chromium asks for work from inside its
     // own calls, and running that work right there would re-enter it (and hang).
-    [self performSelectorOnMainThread:@selector(handleSchedule:)
+    [self performSelectorOnMainThread:@selector(handleRequest:)
                            withObject:@(milliseconds)
                         waitUntilDone:NO
                                 modes:@[NSRunLoopCommonModes, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode]];
@@ -183,6 +203,12 @@ static const int64_t kPlaceholderDelay = INT32_MAX;
     sTimer = nil;
 }
 
+/// Chromium asked for a turn: it is busy again.
++ (void)handleRequest:(NSNumber *)delay {
+    sQuietTurns = 0;
+    [self handleSchedule:delay];
+}
+
 + (void)handleSchedule:(NSNumber *)delay {
     if (sStopped) return;
     int64_t milliseconds = delay.longLongValue;
@@ -192,8 +218,11 @@ static const int64_t kPlaceholderDelay = INT32_MAX;
     if (milliseconds <= 0) {
         [self doWork];
     } else {
-        NSTimeInterval seconds = (double)MIN(milliseconds, kMaxDelay) / 1000.0;
+        NSTimeInterval seconds = (double)MIN(milliseconds, LongestWait()) / 1000.0;
         sTimer = [NSTimer timerWithTimeInterval:seconds target:self selector:@selector(timerFired:) userInfo:nil repeats:NO];
+        // A timer that is only there in case may come a little late, which lets macOS line it up
+        // with other wake-ups; one Chromium asked for may not.
+        if (milliseconds == kPlaceholderDelay) sTimer.tolerance = seconds / 10;
         // Common modes keep pages alive while a menu is open, a window is resized or a sheet is up.
         [NSRunLoop.mainRunLoop addTimer:sTimer forMode:NSRunLoopCommonModes];
         [NSRunLoop.mainRunLoop addTimer:sTimer forMode:NSEventTrackingRunLoopMode];
@@ -203,6 +232,7 @@ static const int64_t kPlaceholderDelay = INT32_MAX;
 
 + (void)timerFired:(NSTimer *)timer {
     if (timer == sTimer) sTimer = nil;
+    if (sQuietTurns < NSIntegerMax) sQuietTurns += 1;
     [self doWork];
 }
 
@@ -218,7 +248,7 @@ static const int64_t kPlaceholderDelay = INT32_MAX;
     CefDoMessageLoopWork();
     sIsActive = NO;
     if (sReentrancyDetected) {
-        [self performSelector:@selector(handleSchedule:) withObject:@0 afterDelay:0
+        [self performSelector:@selector(handleRequest:) withObject:@0 afterDelay:0
                       inModes:@[NSRunLoopCommonModes, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode]];
     } else if (sTimer == nil) {
         [self handleSchedule:@(kPlaceholderDelay)];
