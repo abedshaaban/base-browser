@@ -128,13 +128,14 @@ Nobody updates Chromium for you: security fixes come out about once a week, and 
 it to a newer build. Do this regularly.
 
 ```sh
-make cef-latest    # prints the newest stable build as VERSION= and SHA1= lines
-# paste the two lines over the ones in scripts/fetch-cef.sh, then:
-make cef           # downloads and checks it, rebuilds the wrapper
-make clean build   # rebuild Base against it
-make check         # lint + tests
+make cef-update    # pins the newest stable build in scripts/fetch-cef.sh and fetches it
+make check         # lint + tests, built against it
 make release       # then browse for a minute before relying on it
+git commit scripts/fetch-cef.sh
 ```
+
+`make cef-latest` only looks: it prints the newest stable build next to the one Base uses. When a month has gone
+by since the pinned version last changed, `make release` says so after it builds.
 
 A newer build of the same Chromium version line rarely needs code changes. A new major version sometimes renames
 or changes a CEF call; the compiler then points at `Base/Chromium/Bridge/BaseChromium.mm`, the only file that

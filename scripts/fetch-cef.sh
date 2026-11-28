@@ -9,7 +9,8 @@
 #
 # MOVING TO A NEWER CHROMIUM
 # Base does not update its engine by itself. Chromium gets security fixes about once a week, and
-# they only reach Base when the two lines below change. To do that:
+# they only reach Base when the two lines below change. `make cef-update` does steps 1 to 3 (not the
+# rebuild); by hand:
 #   1. `make cef-latest` prints the newest stable build as two lines ready to paste. (By hand: on
 #      https://cef-builds.spotifycdn.com/index.html pick macOS ARM64, the newest Stable build,
 #      "Minimal Distribution"; VERSION is the middle of the file name and SHA1 is what its "sha1"
@@ -51,28 +52,81 @@ sha1_of() {
     shasum -a 1 "$1" | cut -d' ' -f1
 }
 
-# `fetch-cef.sh --latest`: what the two pinned lines would be for the newest stable build.
-if [ "${1:-}" = "--latest" ]; then
-    index="$(mktemp -t cef-index)"
-    trap 'rm -f "$index"' EXIT
-    download "$index" "$HOST/index.json" || fail "couldn't read the list of builds from $HOST."
-    field() { plutil -extract "$PLATFORM.versions.$1" raw -o - "$index" 2>/dev/null; }
+# The newest stable build on the builds site, into LATEST_VERSION and LATEST_SHA1.
+find_latest() {
+    local build file
+    # Not a local: the trap runs when the script ends, after this function has returned.
+    BUILD_INDEX="$(mktemp -t cef-index)"
+    trap 'rm -f "$BUILD_INDEX"' EXIT
+    download "$BUILD_INDEX" "$HOST/index.json" || fail "couldn't read the list of builds from $HOST."
+    field() { plutil -extract "$PLATFORM.versions.$1" raw -o - "$BUILD_INDEX" 2>/dev/null; }
     for build in $(seq 0 40); do
         [ "$(field "$build.channel")" = "stable" ] || continue
         for file in $(seq 0 12); do
             [ "$(field "$build.files.$file.type")" = "minimal" ] || continue
-            latest="$(field "$build.cef_version")"
-            echo "VERSION=\"$latest\""
-            echo "SHA1=\"$(field "$build.files.$file.sha1")\""
-            if [ "$latest" = "$VERSION" ]; then
-                echo "fetch-cef: that is the version Base already uses." >&2
-            else
-                echo "fetch-cef: newer than the pinned $VERSION; see the top of scripts/fetch-cef.sh." >&2
-            fi
-            exit 0
+            LATEST_VERSION="$(field "$build.cef_version")"
+            LATEST_SHA1="$(field "$build.files.$file.sha1")"
+            return 0
         done
     done
     fail "no stable $PLATFORM build found in $HOST/index.json."
+}
+
+# `fetch-cef.sh --latest`: what the two pinned lines would be for the newest stable build.
+if [ "${1:-}" = "--latest" ]; then
+    find_latest
+    echo "VERSION=\"$LATEST_VERSION\""
+    echo "SHA1=\"$LATEST_SHA1\""
+    if [ "$LATEST_VERSION" = "$VERSION" ]; then
+        echo "fetch-cef: that is the version Base already uses." >&2
+    else
+        echo "fetch-cef: newer than the pinned $VERSION; 'make cef-update' moves Base to it." >&2
+    fi
+    exit 0
+fi
+
+# `fetch-cef.sh --update`: steps 1 to 3 above in one go. Writes the newest stable build's two lines
+# into this file and fetches it. Nothing changes when Base already uses the newest.
+if [ "${1:-}" = "--update" ]; then
+    find_latest
+    if [ "$LATEST_VERSION" = "$VERSION" ]; then
+        echo "fetch-cef: Base already uses the newest stable build ($VERSION)."
+        exit 0
+    fi
+    # What comes from the site goes into a script, so it has to look like what it should be.
+    [[ "$LATEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+g[0-9a-f]+\+chromium-[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+        || fail "the newest build has a version this script doesn't recognise: $LATEST_VERSION"
+    [[ "$LATEST_SHA1" =~ ^[0-9a-f]{40}$ ]] || fail "the newest build's hash isn't a SHA-1: $LATEST_SHA1"
+    echo "fetch-cef: moving from $VERSION"
+    echo "                    to $LATEST_VERSION"
+    # Into a new file that then takes this one's place: bash is still reading the old one.
+    updated="$(mktemp "$0.XXXXXX")"
+    sed -e "s|^VERSION=\".*\"\$|VERSION=\"$LATEST_VERSION\"|" -e "s|^SHA1=\".*\"\$|SHA1=\"$LATEST_SHA1\"|" "$0" >"$updated"
+    if ! grep -q "^VERSION=\"$LATEST_VERSION\"\$" "$updated" || ! grep -q "^SHA1=\"$LATEST_SHA1\"\$" "$updated"; then
+        rm -f "$updated"
+        fail "couldn't write the new version into $0."
+    fi
+    chmod "$(stat -f %Lp "$0")" "$updated"
+    mv "$updated" "$0"
+    # exec doesn't run the trap.
+    rm -f "$BUILD_INDEX"
+    exec "$0"
+fi
+
+# `fetch-cef.sh --age`: a line for whoever just built Base when its Chromium hasn't moved for a
+# month. Chromium's fixes come weekly, and nothing else reminds anyone. The date is that of the
+# commit that last changed VERSION, so there is nothing to keep up to date; without git history,
+# or with a new version not committed yet, it says nothing. It never fails a build.
+if [ "${1:-}" = "--age" ]; then
+    cd "$ROOT" 2>/dev/null || exit 0
+    git diff --quiet HEAD -- scripts/fetch-cef.sh 2>/dev/null || exit 0
+    pinned="$(git log -1 --format=%ct -G'^VERSION=' -- scripts/fetch-cef.sh 2>/dev/null || true)"
+    [[ "$pinned" =~ ^[0-9]+$ ]] || exit 0
+    days=$(( ($(date +%s) - pinned) / 86400 ))
+    if [ "$days" -ge 30 ]; then
+        echo "Chromium in this build was last updated $days days ago (${VERSION##*chromium-}). 'make cef-update' moves Base to the newest."
+    fi
+    exit 0
 fi
 
 is_ready() {

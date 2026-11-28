@@ -13,7 +13,7 @@ BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 INSTALL_DIR := /Applications
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-.PHONY: setup generate cef cef-latest build run release install dmg icon bench lint lint-fix test check clean clean-all
+.PHONY: setup generate cef cef-latest cef-update build run release install dmg icon bench lint lint-fix test check clean clean-all
 
 ## Install tools, fetch Chromium, generate the Xcode project and turn on the git hooks.
 setup:
@@ -34,6 +34,12 @@ cef:
 cef-latest:
 	@scripts/fetch-cef.sh --latest
 
+## Move Base to the newest stable Chromium: pins it in scripts/fetch-cef.sh and fetches it. Then
+## `make check`, `make release`, browse for a minute, and commit scripts/fetch-cef.sh.
+cef-update:
+	@scripts/fetch-cef.sh --update
+	@echo "Next: make check, then make release and browse for a minute before committing scripts/fetch-cef.sh."
+
 ## Regenerate Base.xcodeproj from project.yml (needed after adding or removing files).
 generate:
 	@xcodegen generate --quiet
@@ -50,6 +56,7 @@ release: generate
 	@$(XCODEBUILD) -configuration Release build -quiet CURRENT_PROJECT_VERSION=$(BUILD_NUMBER)
 	@codesign --verify --deep --strict $(RELEASE_APP)
 	@echo "Built $(RELEASE_APP) ($(VERSION), build $(BUILD_NUMBER))"
+	@scripts/fetch-cef.sh --age
 
 ## Build and put Base in /Applications (INSTALL_DIR=~/Applications for just you). An earlier Base
 ## there goes to the Trash; another app of the same name is left alone, and so is a Base that's running.
