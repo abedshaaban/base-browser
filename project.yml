@@ -43,7 +43,14 @@ targets:
         CLANG_ENABLE_OBJC_ARC: YES
         GCC_ENABLE_CPP_RTTI: NO
         GCC_ENABLE_CPP_EXCEPTIONS: NO
-        OTHER_LDFLAGS: ["$(SRCROOT)/Vendor/cef/build/libcef_dll_wrapper/libcef_dll_wrapper.a"]
+        # The framework is named among the libraries Base starts with, although nothing here calls it
+        # by name (CEF's wrapper finds its functions as Chromium starts). macOS then maps it in
+        # before the app runs, and 13 MB of its pointer tables stay shared with the file on disk
+        # instead of being copied into the process, as happens when it is loaded later. Chrome links
+        # its framework the same way. The helpers do too: scripts/embed-cef.sh.
+        OTHER_LDFLAGS:
+          - "$(SRCROOT)/Vendor/cef/build/libcef_dll_wrapper/libcef_dll_wrapper.a"
+          - '-Wl,-needed_library,"$(SRCROOT)/Vendor/cef/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"'
         # The build phases above write into Vendor/ and the app bundle.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         INFOPLIST_KEY_NSPrincipalClass: BaseApplication

@@ -96,6 +96,12 @@ alone; `make clean-all` removes it too.
 Chromium makes the app big: `Base.app` is about 350 MB, of which 338 MB is the Chromium framework. The rest is
 Base itself (7 MB) and four small helper apps (1 MB each) that Chromium starts for pages, graphics and networking.
 
+Base and its helpers name the framework among the libraries they start with, as Chrome's do, instead of loading
+it once they are running: macOS then shares 13 MB of the framework's tables between all of them, where each
+process would otherwise hold a copy. A helper's sandbox still comes first. The one library listed before the
+framework, `libBaseHelperStart.dylib` (`ChromiumHelper/start.c`), does nothing but turn it on, and
+`scripts/embed-cef.sh` refuses to build a helper that lists them in another order.
+
 Builds are signed ad hoc (no Apple developer account). The Release build uses the hardened runtime, so other
 programs can't inject code into Base or attach a debugger to it. Because an ad hoc signature has no team for macOS
 to match, Base and its helpers carry one exception, `disable-library-validation`, without which they could not load
@@ -165,37 +171,42 @@ Your own Base and Chrome, and their profiles, are not touched: the benchmark sta
 background, and stops only those, however it ends. Arc, if it is open, is only read, and its row is marked as not
 comparable (it has your tabs). Nothing needs sudo, and no settings are written.
 
-A run on an Apple M2 Mac with 16 GB, with other work going on (so the times are on the slow side):
+A run on an Apple M2 Mac with 16 GB:
 
 ```
-Base and Chrome on this Mac, 2026-11-28 00:48
-  Mac     Mac14,3, Apple M2, 16 GB, macOS 26.6.2 (Build 25G83), mains power, load 5.7
-  Base    0.1.0 (build 27), on Chromium 158.0.8127.89
+Base and Chrome on this Mac, 2026-11-28 12:26
+  Mac     Mac14,3, Apple M2, 16 GB, macOS 26.6.2 (Build 25G83), mains power, load 3.1
+  Base    0.1.0 (build 36), on Chromium 158.0.8127.89
   Chrome  158.0.8127.38, on Chromium 158.0.8127.38
 
 LAUNCH  to the first page loaded, 5 launches each, new profile every time
            median           range   first launch
-  Base     0.63 s   0.61 – 1.02 s         1.02 s
-  Chrome   0.54 s   0.53 – 1.18 s         1.18 s
+  Base     0.56 s   0.53 – 1.00 s         1.00 s
+  Chrome   0.55 s   0.52 – 1.07 s         1.07 s
 
 MEMORY  4 pages open, 30 s after they loaded, 3 runs each
             memory          range   processes   after idle
-  Base      673 MB   620 – 678 MB          11       587 MB
-  Chrome    393 MB   336 – 394 MB          16       278 MB
+  Base      349 MB   349 – 352 MB          11       261 MB
+  Chrome    348 MB   319 – 348 MB          13       290 MB
 
     of which   app itself   graphics         pages   extensions     services       other
-    Base            87 MB     115 MB   367 MB in 5   56 MB in 2   48 MB in 2           –
-    Chrome          81 MB      51 MB   157 MB in 6        17 MB   23 MB in 2   7 MB in 2
+    Base            74 MB      49 MB   180 MB in 5   28 MB in 2   20 MB in 2           –
+    Chrome          82 MB      48 MB   169 MB in 6        17 MB   25 MB in 2   7 MB in 2
 
 IDLE  the same pages left alone for 60 s, 3 runs each
-           CPU per minute             range   of one core   wake-ups/s   energy (top)    power
-  Base            30.68 s   30.05 – 32.19 s        51.1 %          240           50.7   210 mW
-  Chrome           5.11 s     4.98 – 5.90 s         8.5 %           43            7.9    16 mW
+           CPU per minute           range   of one core   wake-ups/s   energy (top)   power
+  Base             3.38 s   1.66 – 3.59 s         5.6 %           34            5.1    9 mW
+  Chrome           6.79 s   5.36 – 6.91 s        11.3 %           50           10.8   12 mW
 ```
 
-Under the table come notes on what was and wasn't even between the two. In this run they point at the reason
-for Base's idle cost: all four of its pages still believed they were on screen, where Chrome had told three of
-its four that they were hidden. A page that isn't told keeps animating and running its timers at full rate.
+Under the table come notes on what was and wasn't even between the two (Chrome's idle figures, for one, include
+housekeeping it does on a new profile).
+
+Page speed is the one place Base is behind: Speedometer 3.1 gives it about 40 where Chrome gets about 45 on the
+same Mac. That is the Chromium build, not Base. CEF's own sample browser, from the same download, scores the same
+40: Chrome's build gives its framework the highest link-time optimisation level
+(`thinlto_optimize_max` in `chrome/BUILD.gn`) and CEF's build doesn't ask for it. Closing it means building
+Chromium from source, or CEF's builds changing.
 
 [scripts/bench/README.md](scripts/bench/README.md) says how each figure is taken, what the pages are, and how
 Speedometer's score is read back.

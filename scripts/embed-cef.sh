@@ -3,6 +3,8 @@
 #   Contents/Frameworks/Chromium Embedded Framework.framework   the engine itself
 #   Contents/Frameworks/Base Helper*.app                          the programs Chromium starts for
 #                                                                 pages, graphics and so on
+#   Contents/Frameworks/libBaseHelperStart.dylib                  what each of those loads first: it
+#                                                                 turns their sandbox on
 # Both are copied or built only when they changed, and signed here because Xcode signs the app
 # afterwards and expects everything inside it to be signed already.
 set -euo pipefail
@@ -40,15 +42,44 @@ if [ ! -d "$FRAMEWORK/Versions/A" ] || [ "$(cat "$FRAMEWORK_STAMP" 2>/dev/null)"
     printf '%s' "$VERSION" >"$FRAMEWORK_STAMP"
 fi
 
-# The helper program, rebuilt when its source or the framework version changed.
+# The helper program and the library it loads first, rebuilt when a source or the framework version
+# changed. The helper names its libraries in this order, and the order matters:
+#   1. libBaseHelperStart.dylib   turns the sandbox on (ChromiumHelper/start.c says why it is first)
+#   2. the Chromium framework     mapped by macOS as the helper starts, which keeps 13 MB of it
+#                                 shared between the helpers instead of copied into each
+#   3. everything else
+# The framework says it is at ../Frameworks from the program that loads it, which is right for
+# Base itself; from a helper it is three folders up, so the helper's note of it is rewritten.
 BINARY="$DERIVED_FILE_DIR/base-helper-$CONFIGURATION"
+START_NAME="libBaseHelperStart.dylib"
+START="$DERIVED_FILE_DIR/base-helper-start-$CONFIGURATION.dylib"
 STAMP="$BINARY.version"
-if [ ! -f "$BINARY" ] || [ "$HELPER_SOURCE/main.cc" -nt "$BINARY" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$VERSION" ]; then
+FRAMEWORK_BINARY="$CEF/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+FRAMEWORK_FROM_APP="@executable_path/../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+FRAMEWORK_FROM_HELPER="@executable_path/../../../Chromium Embedded Framework.framework/Chromium Embedded Framework"
+if [ ! -f "$BINARY" ] || [ ! -f "$START" ] || [ "$HELPER_SOURCE/main.cc" -nt "$BINARY" ] || [ "$HELPER_SOURCE/start.c" -nt "$BINARY" ] \
+    || [ "$0" -nt "$BINARY" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$VERSION" ]; then
+    xcrun clang -dynamiclib -O2 -fvisibility=hidden -Wall -Werror \
+        -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" \
+        -install_name "@executable_path/../../../$START_NAME" \
+        "$HELPER_SOURCE/start.c" -o "$START"
     xcrun clang++ -std=c++20 -fno-rtti -fno-exceptions -fvisibility=hidden -O2 \
         -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" \
         -I "$CEF" "$HELPER_SOURCE/main.cc" "$CEF/build/libcef_dll_wrapper/libcef_dll_wrapper.a" \
-        -framework AppKit -o "$BINARY"
+        "$START" "$FRAMEWORK_BINARY" -framework AppKit -o "$BINARY"
+    install_name_tool -change "$FRAMEWORK_FROM_APP" "$FRAMEWORK_FROM_HELPER" "$BINARY" 2>/dev/null
+    # The order is what puts the sandbox first; a toolchain that wrote another one must not pass.
+    loaded="$(otool -L "$BINARY" | sed -n '2,3p' | sed -e 's/^[[:space:]]*//' -e 's/ (compatibility.*//' | tr '\n' '|')"
+    if [ "$loaded" != "@executable_path/../../../$START_NAME|$FRAMEWORK_FROM_HELPER|" ]; then
+        rm -f "$BINARY"
+        echo "error: embed-cef: the helper doesn't load its sandbox library first, then Chromium (got: $loaded)" >&2
+        exit 1
+    fi
     printf '%s' "$VERSION" >"$STAMP"
+fi
+if [ ! -f "$DEST/$START_NAME" ] || [ "$START" -nt "$DEST/$START_NAME" ]; then
+    cp "$START" "$DEST/$START_NAME"
+    codesign "${SIGN_ARGS[@]}" "$DEST/$START_NAME"
 fi
 
 # Chromium looks for these four by name, next to the framework. Each gets only the entitlements its

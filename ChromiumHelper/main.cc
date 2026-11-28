@@ -7,9 +7,11 @@
 #include <string>
 
 #include "include/cef_app.h"
-#include "include/cef_sandbox_mac.h"
 #include "include/cef_v8.h"
 #include "include/wrapper/cef_library_loader.h"
+
+// In libBaseHelperStart.dylib (start.c).
+extern "C" int BaseHelperSandboxStarted(void);
 
 namespace {
 
@@ -169,12 +171,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  // The sandbox comes first, before any page content is touched.
-  CefScopedSandboxContext sandbox_context;
-  if (!sandbox_context.Initialize(argc, argv)) {
+  // The sandbox is on already: the helper's first library started it before this program, or
+  // anything of Chromium's, had run (see start.c).
+  if (!BaseHelperSandboxStarted()) {
     return 1;
   }
 
+  // The framework is in memory too, named among the libraries the helper starts with. This finds
+  // it there and connects CEF's functions to it.
   CefScopedLibraryLoader library_loader;
   if (!library_loader.LoadInHelper()) {
     return 1;
