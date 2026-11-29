@@ -1,8 +1,16 @@
 import SwiftUI
 
 /// Hosts the selected tab's Chromium page. Pages are owned by tabs and moved in and out of this container.
+///
+/// One container for every tab, so switching tabs swaps pages inside it: the page coming in is put
+/// in front but transparent, and the one going out stays visible behind it until the new one's
+/// picture is in (see `ChromiumPage.whenShowingPicture`). Swapped straight away, the new tab would
+/// flash black for the tenth of a second Chromium takes to draw it.
 struct ChromiumContainer: NSViewRepresentable {
     let page: ChromiumPage
+
+    /// Longest the page going out is kept: a page still loading may take long to draw anything.
+    static let longestHandover: TimeInterval = 0.3
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -11,19 +19,42 @@ struct ChromiumContainer: NSViewRepresentable {
     }
 
     func updateNSView(_ container: NSView, context: Context) {
-        guard Self.host(page.view, in: container) else { return }
+        guard Self.host(page, in: container) else { return }
         DispatchQueue.main.async { page.focus() }
     }
 
-    /// Makes `view` the one thing in `container`, filling it. Returns false when it already is.
-    static func host(_ view: NSView, in container: NSView) -> Bool {
-        guard view.superview !== container else { return false }
-        for other in container.subviews { other.removeFromSuperview() }
+    /// Makes `page` the one shown in `container`, filling it. Returns false when it already is.
+    static func host(_ page: ChromiumPage, in container: NSView) -> Bool {
+        let view = page.view
+        if view.superview === container {
+            guard container.subviews.last !== view else { return false }
+            // Selected again before the tab in front of it had drawn: it is still the one showing.
+            for other in container.subviews where other !== view {
+                other.removeFromSuperview()
+                other.alphaValue = 1
+            }
+            view.alphaValue = 1
+            return true
+        }
+        let outgoing = container.subviews
         view.removeFromSuperview()
         view.translatesAutoresizingMaskIntoConstraints = true
         view.frame = container.bounds
         view.autoresizingMask = [.width, .height]
+        // In front and taking the clicks, but not seen yet. Not hidden: Chromium doesn't draw a
+        // page whose view is hidden.
+        view.alphaValue = outgoing.isEmpty ? 1 : 0
         container.addSubview(view)
+        guard !outgoing.isEmpty else { return true }
+        page.whenShowingPicture({ [weak container] in
+            // Another tab was selected meanwhile: that one finishes the swap.
+            guard let container, view.superview === container, container.subviews.last === view else { return }
+            view.alphaValue = 1
+            for other in container.subviews where other !== view {
+                other.removeFromSuperview()
+                other.alphaValue = 1
+            }
+        }, within: longestHandover)
         return true
     }
 }
@@ -314,8 +345,8 @@ struct ContentArea: View {
                 DevToolsSplit(tab: tab) {
                     ZStack {
                         if let page = store.page(for: tab) {
+                            // Not one per tab: see `ChromiumContainer`.
                             ChromiumContainer(page: page)
-                                .id(tab.id)
                         }
                         if let error = tab.loadError {
                             ErrorPageView(tab: tab, error: error)

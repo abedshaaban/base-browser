@@ -296,6 +296,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// True once Chromium has created the page (after the first load, or when adopted as a pop-up).
 @property (nonatomic, readonly) BOOL isLive;
 @property (nonatomic, readonly, nullable) NSString *address;
+/// Call right after the page's view has come into a window: calls `done` once Chromium has put the
+/// page's picture in (a frame to a tenth of a second later), or after `limit` seconds, whichever is
+/// first. Until then the view shows nothing, which is black.
+- (void)whenShowingPicture:(void (^)(void))done within:(NSTimeInterval)limit;
 
 - (void)loadAddress:(NSString *)address;
 - (void)goBack;

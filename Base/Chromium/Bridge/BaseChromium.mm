@@ -2533,6 +2533,61 @@ class DevToolsCall : public CefDevToolsMessageObserver {
     if (!isLoading) [_restTimer loadingFinished];
 }
 
+// MARK: Showing the picture
+//
+// A page whose view comes into a window (its tab is selected) has no picture at first. Chromium
+// takes it for visible and gives it a new compositor, whose drawing it hangs into the view as a
+// layer showing what the GPU process made (a CALayerHost). Until that new layer is in, the view
+// shows the one left from when the tab was last on screen, whose compositor is gone: black, for
+// somewhere between a frame and a tenth of a second. Base keeps the tab that was showing in front
+// meanwhile (see `ChromiumContainer`), and asks here when the new picture is in.
+
+/// The GPU process's contexts shown in the layers under `layer`.
+static void ChromiumCollectPictureContexts(CALayer *layer, NSMutableSet<NSNumber *> *contexts) {
+    if (layer == nil || layer.hidden) return;
+    static Class hostClass;
+    if (hostClass == nil) hostClass = NSClassFromString(@"CALayerHost");
+    if (hostClass != nil && [layer isKindOfClass:hostClass]) {
+        id context = nil;
+        @try {
+            context = [layer valueForKey:@"contextId"];
+        } @catch (NSException *exception) {
+        }
+        if ([context isKindOfClass:NSNumber.class]) [contexts addObject:context];
+    }
+    for (CALayer *sublayer in layer.sublayers) ChromiumCollectPictureContexts(sublayer, contexts);
+}
+
+- (NSSet<NSNumber *> *)pictureContexts {
+    NSMutableSet<NSNumber *> *contexts = [NSMutableSet set];
+    if (_browser) ChromiumCollectPictureContexts(CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(_browser->GetHost()->GetWindowHandle()).layer, contexts);
+    return contexts;
+}
+
+- (void)whenShowingPicture:(void (^)(void))done within:(NSTimeInterval)limit {
+    // What is there now is left from before; the picture is in once something else is.
+    [self waitForPicture:[done copy] besides:self.pictureContexts until:CACurrentMediaTime() + limit];
+}
+
+- (void)waitForPicture:(void (^)(void))done besides:(NSSet<NSNumber *> *)old until:(CFTimeInterval)deadline {
+    NSMutableSet<NSNumber *> *fresh = [self.pictureContexts mutableCopy];
+    [fresh minusSet:old];
+    if (fresh.count > 0 || CACurrentMediaTime() >= deadline || _closed || !_browser) {
+        done();
+        return;
+    }
+    // About twice a frame: the picture is shown by the next time the screen is drawn.
+    __weak ChromiumPage *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        ChromiumPage *page = weakSelf;
+        if (page == nil) {
+            done();
+        } else {
+            [page waitForPicture:done besides:old until:deadline];
+        }
+    });
+}
+
 + (BOOL)unhideViewsInside:(NSView *)view {
     BOOL wasHidden = NO;
     for (NSView *inner in view.subviews) {
