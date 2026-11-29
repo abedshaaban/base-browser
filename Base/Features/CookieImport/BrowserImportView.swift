@@ -28,7 +28,7 @@ struct BrowserImportView: View {
             sourceList
 
             VStack(spacing: 8) {
-                ForEach(ImportKind.allCases) { kindRow($0) }
+                ForEach(model.availableKinds) { kindRow($0) }
             }
 
             if showsOptions {

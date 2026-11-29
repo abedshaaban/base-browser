@@ -25,8 +25,11 @@ final class BrowserImportModel {
         browsers.lazy.flatMap(\.profiles).first { $0.id == selectedSourceID }
     }
 
+    /// The kinds the chosen browser has.
+    var availableKinds: [ImportKind] { ImportKind.available(for: selectedSource) }
+
     var canImport: Bool {
-        selectedSource != nil && targetProfileID != nil && !kinds.isEmpty && !isRunning
+        selectedSource != nil && targetProfileID != nil && availableKinds.contains(where: kinds.contains) && !isRunning
     }
 
     /// True once at least one kind of data came over.
@@ -49,10 +52,18 @@ final class BrowserImportModel {
         statuses = [:]
         defer { isRunning = false }
 
-        for kind in ImportKind.allCases where kinds.contains(kind) {
+        for kind in ImportKind.available(for: source) where kinds.contains(kind) {
             statuses[kind] = .running(nil)
             do {
                 switch kind {
+                case .spaces:
+                    let sidebar = try await BrowserImporter.readArcSidebar(source)
+                    let summary = store.importArcSidebar(sidebar, into: profileID)
+                    if !summary.isEmpty {
+                        statuses[kind] = .done(Self.described(summary))
+                    } else {
+                        statuses[kind] = .nothing(sidebar.spaces.isEmpty ? "No spaces found" : "Already imported")
+                    }
                 case .bookmarks:
                     let tree = try await BrowserImporter.readBookmarks(source)
                     let count = store.bookmarks.importFolder(named: BrowserImporter.folderName(for: source), children: tree)
@@ -77,6 +88,12 @@ final class BrowserImportModel {
                 statuses[kind] = .failed(error.localizedDescription, needsFullDiskAccess: false)
             }
         }
+    }
+
+    /// "4 spaces, 120 tabs"; "3 tabs" when every space was there already.
+    nonisolated static func described(_ summary: ArcImportSummary) -> String {
+        let tabs = counted(summary.tabs, "tab")
+        return summary.spaces == 0 ? tabs : "\(counted(summary.spaces, "space")), \(tabs)"
     }
 
     /// "1 page", "20,000 pages".

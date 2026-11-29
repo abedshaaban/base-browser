@@ -143,29 +143,6 @@ struct BookmarkReaderTests {
         #expect(bookmarks[0].url?.absoluteString == "https://example.com/")
     }
 
-    @Test func arcPinnedTabsBecomeAFolderPerSpace() throws {
-        let json = """
-        {"sidebar": {"containers": [{"global": {}}, {
-          "topAppsContainerIDs": [{"default": {}}, "top"],
-          "spaces": ["s1", {"id": "s1", "title": "Work", "containerIDs": ["unpinned", "u1", "pinned", "p1"]},
-                     "s2", {"id": "s2", "containerIDs": ["pinned", "p2", "unpinned", "u2"]}],
-          "items": [
-            "top", {"id": "top", "childrenIds": ["fav"], "data": {"itemContainer": {}}},
-            "fav", {"id": "fav", "parentID": "top", "childrenIds": [], "title": null, "data": {"tab": {"savedURL": "https://mail.test/", "savedTitle": "Mail"}}},
-            "p1", {"id": "p1", "childrenIds": ["t1", "f1"], "data": {"itemContainer": {}}},
-            "t1", {"id": "t1", "childrenIds": [], "title": "Renamed", "data": {"tab": {"savedURL": "https://one.test/", "savedTitle": "One"}}},
-            "f1", {"id": "f1", "childrenIds": ["t2"], "title": "Project", "data": {"list": {}}},
-            "t2", {"id": "t2", "childrenIds": [], "title": null, "data": {"tab": {"savedURL": "https://two.test/", "savedTitle": "Two"}}},
-            "u1", {"id": "u1", "childrenIds": ["t3"], "data": {"itemContainer": {}}},
-            "t3", {"id": "t3", "childrenIds": [], "title": null, "data": {"tab": {"savedURL": "https://unpinned.test/", "savedTitle": "Today"}}},
-            "p2", {"id": "p2", "childrenIds": [], "data": {"itemContainer": {}}}
-          ]}]}}
-        """
-        let bookmarks = try ArcSidebarReader.read(Data(json.utf8))
-        // Unpinned ("today") tabs are not bookmarks; a space with nothing pinned is left out.
-        #expect(titles(bookmarks) == ["[Favorites]", "  Mail", "[Work]", "  Renamed", "  [Project]", "    Two"])
-    }
-
     @Test func safariBookmarksPlist() throws {
         func leaf(_ title: String, _ url: String) -> [String: Any] {
             ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": url, "URIDictionary": ["title": title]]

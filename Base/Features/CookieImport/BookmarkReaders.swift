@@ -31,62 +31,6 @@ nonisolated enum ChromiumBookmarkReader {
     }
 }
 
-// MARK: Arc
-
-nonisolated enum ArcSidebarReader {
-    /// More entries than anyone's sidebar holds.
-    static let maxNodes = 50_000
-
-    /// Arc has no bookmarks; what people keep are pinned tabs, per space. `StorableSidebar.json`
-    /// lists them, so each space becomes a folder (with Arc's own folders inside), plus the favorites row.
-    static func read(_ data: Data) throws -> [Bookmark] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let containers = (json["sidebar"] as? [String: Any])?["containers"] as? [Any],
-              let container = containers.compactMap({ $0 as? [String: Any] }).first(where: { $0["items"] != nil }) else {
-            throw CookieImportError.invalidFormat("not an Arc sidebar file")
-        }
-        // `items` alternates ids and objects; only the objects matter.
-        var items: [String: [String: Any]] = [:]
-        for case let item as [String: Any] in container["items"] as? [Any] ?? [] {
-            if let id = item["id"] as? String { items[id] = item }
-        }
-
-        // The file names children by id, so a damaged one can loop or list a folder under itself many
-        // times over: don't follow an id that is already being read, and stop at a sane total.
-        var open: Set<String> = []
-        var budget = maxNodes
-        func node(_ id: String, depth: Int) -> Bookmark? {
-            guard depth < 40, budget > 0, !open.contains(id), let item = items[id] else { return nil }
-            budget -= 1
-            open.insert(id)
-            defer { open.remove(id) }
-            let data = item["data"] as? [String: Any] ?? [:]
-            let title = item["title"] as? String
-            if let tab = data["tab"] as? [String: Any] {
-                guard let url = (tab["savedURL"] as? String).flatMap(URL.init(string:)) else { return nil }
-                return .page(title ?? tab["savedTitle"] as? String ?? "", url)
-            }
-            let children = (item["childrenIds"] as? [String] ?? []).compactMap { node($0, depth: depth + 1) }
-            return .folder(title ?? "Folder", children)
-        }
-
-        var result: [Bookmark] = []
-        let favorites = (container["topAppsContainerIDs"] as? [Any] ?? [])
-            .compactMap { $0 as? String }
-            .flatMap { node($0, depth: 0)?.children ?? [] }
-        if !favorites.isEmpty { result.append(.folder("Favorites", favorites)) }
-
-        for case let space as [String: Any] in container["spaces"] as? [Any] ?? [] {
-            // containerIDs reads ["unpinned", <id>, "pinned", <id>].
-            let ids = space["containerIDs"] as? [Any] ?? []
-            guard let marker = ids.firstIndex(where: { $0 as? String == "pinned" }), ids.indices.contains(marker + 1),
-                  let pinnedID = ids[marker + 1] as? String, let pinned = node(pinnedID, depth: 0), !pinned.children.isEmpty else { continue }
-            result.append(.folder(space["title"] as? String ?? "Space", pinned.children))
-        }
-        return result
-    }
-}
-
 // MARK: Safari
 
 nonisolated enum SafariBookmarkReader {

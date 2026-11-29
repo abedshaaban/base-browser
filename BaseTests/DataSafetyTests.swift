@@ -298,8 +298,8 @@ struct ImportHardeningTests {
             "t1", {"id": "t1", "childrenIds": [], "title": "Real", "data": {"tab": {"savedURL": "https://real.test/"}}}
           ]}]}}
         """
-        let bookmarks = try ArcSidebarReader.read(Data(json.utf8))
-        #expect(Bookmark.cleaned(bookmarks).first?.pageCount == 1)
+        let sidebar = try ArcSidebarReader.read(Data(json.utf8))
+        #expect(Bookmark.cleaned(sidebar.spaces.first?.pinned ?? []).map(\.title) == ["Real"])
     }
 
     @Test func aQueryThatNeverEndsIsStopped() throws {

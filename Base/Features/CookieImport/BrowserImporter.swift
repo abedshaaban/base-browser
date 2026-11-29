@@ -2,12 +2,18 @@ import Foundation
 
 /// What can be brought over from another browser.
 nonisolated enum ImportKind: String, CaseIterable, Identifiable, Sendable {
-    case bookmarks, history, cookies
+    case spaces, bookmarks, history, cookies
 
     var id: String { rawValue }
 
+    /// What a browser has: only Arc has spaces to bring over.
+    static func available(for source: CookieSource?) -> [ImportKind] {
+        allCases.filter { $0 != .spaces || source?.browserID == "arc" }
+    }
+
     var title: String {
         switch self {
+        case .spaces: "Spaces"
         case .bookmarks: "Bookmarks"
         case .history: "History"
         case .cookies: "Cookies"
@@ -16,7 +22,8 @@ nonisolated enum ImportKind: String, CaseIterable, Identifiable, Sendable {
 
     var detail: String {
         switch self {
-        case .bookmarks: "Saved pages, or pinned tabs from Arc"
+        case .spaces: "Each space with its pinned tabs, folders, tabs and favorites"
+        case .bookmarks: "Saved pages"
         case .history: "Pages you visited, for address suggestions"
         case .cookies: "Stay signed in to your sites"
         }
@@ -24,6 +31,7 @@ nonisolated enum ImportKind: String, CaseIterable, Identifiable, Sendable {
 
     var symbol: String {
         switch self {
+        case .spaces: "square.stack"
         case .bookmarks: "star"
         case .history: "clock"
         case .cookies: "key"
@@ -41,14 +49,8 @@ nonisolated enum BrowserImporter {
         let directory = source.profileDirectory
         switch source.format {
         case .chromium:
-            var result: [Bookmark] = []
-            if source.browserID == "arc" {
-                // `<Application Support>/Arc/StorableSidebar.json`, two levels above `User Data/<Profile>`.
-                let sidebar = directory.deletingLastPathComponent().deletingLastPathComponent().appending(path: "StorableSidebar.json")
-                if let data = try readIfPresent(sidebar) { result += try ArcSidebarReader.read(data) }
-            }
-            if let data = try readIfPresent(directory.appending(path: "Bookmarks")) { result += try ChromiumBookmarkReader.read(data) }
-            return result
+            guard let data = try readIfPresent(directory.appending(path: "Bookmarks")) else { return [] }
+            return try ChromiumBookmarkReader.read(data)
         case .firefox:
             let database = directory.appending(path: "places.sqlite")
             guard FileManager.default.fileExists(atPath: database.path) else { return [] }
@@ -56,6 +58,16 @@ nonisolated enum BrowserImporter {
         case .safari:
             return try SafariBookmarkReader.read(try protectedData(at: directory.appending(path: "Bookmarks.plist")))
         }
+    }
+
+    /// Arc's spaces and favorites for the chosen profile: the ones its cookies sign in.
+    @concurrent
+    static func readArcSidebar(_ source: CookieSource) async throws -> ArcSidebar {
+        // `<Application Support>/Arc/StorableSidebar.json`, two levels above `User Data/<Profile>`.
+        let directory = source.profileDirectory
+        let file = directory.deletingLastPathComponent().deletingLastPathComponent().appending(path: "StorableSidebar.json")
+        guard source.browserID == "arc", let data = try readIfPresent(file) else { return ArcSidebar() }
+        return try ArcSidebarReader.read(data).profile(directory.lastPathComponent)
     }
 
     /// A browser that never saved any bookmarks has no file: that is none. A file that is there
