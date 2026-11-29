@@ -90,11 +90,11 @@ jobs:
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          # The certificate is self-made, so nothing vouches for it, and codesign and Xcode only sign
-          # with certificates the Mac trusts. This runner is thrown away afterwards; trusting it here
-          # changes nothing anywhere else.
+          # The certificate is self-made, so nothing vouches for it, and Xcode only signs with
+          # certificates the Mac trusts. This runner is thrown away afterwards; trusting it here
+          # changes nothing anywhere else. (Trust for the user alone, without sudo, waits for a
+          # password dialog nobody can answer.)
           security find-certificate -c "$SIGN_IDENTITY" -p "$keychain" >"$RUNNER_TEMP/signing.pem"
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/signing.pem"
           security find-identity -v -p codesigning "$keychain" | grep -q "\"$SIGN_IDENTITY\"" \
             || { echo "::error::The signing certificate can't be used for signing."; exit 1; }
