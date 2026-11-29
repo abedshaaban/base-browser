@@ -17,12 +17,20 @@ settings:
     # Chromium (CEF) is fetched for Apple silicon only (scripts/fetch-cef.sh). Without this a Release
     # build also targets Intel and fails to link against the arm64-only wrapper library.
     ARCHS: arm64
+# Sparkle checks for, downloads and installs new versions (Base/App/Updates.swift). A release build
+# from .github/workflows/release.yml is what it offers.
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   Base:
     type: application
     platform: macOS
     sources:
       - path: Base
+    dependencies:
+      - package: Sparkle
     # Chromium (CEF) is fetched into Vendor/cef once, then copied into the app on each build.
     preBuildScripts:
       - name: Fetch Chromium

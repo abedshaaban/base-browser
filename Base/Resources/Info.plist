@@ -40,5 +40,14 @@
 	<string>Websites you allow can use the microphone, for example for calls and voice messages.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Websites you allow can use your location, for example for maps.</string>
+	<!-- Updates (Base/App/Updates.swift): where Sparkle looks for a new version, and the key every
+	     download must be signed with before it is installed (.github/workflows/release.yml signs them). -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/abedshaaban/base-browser/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>Qhq2ROivQI42lnxyRE5ne4RREgMyCiZ3jgsdq4si8/8=</string>
+	<!-- Checks once a day without asking first; installing a new version is still the user's choice. -->
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 </dict>
 </plist>

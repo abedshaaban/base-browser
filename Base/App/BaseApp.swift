@@ -11,6 +11,7 @@ struct BaseApp: App {
         AppDelegate.store = store
         ExtensionHost.shared.attach(store)
         Task.detached(priority: .utility) { TemporaryCopy.removeLeftovers() }
+        Updates.shared.start()
     }
 
     var body: some Scene {
@@ -33,6 +34,7 @@ struct BaseApp: App {
             ExtensionCommands()
             CommandBarCommands(store: store)
             BookmarkCommands(store: store)
+            UpdateCommands()
         }
 
         Window("Private Browsing", id: PrivateWindow.id) {
