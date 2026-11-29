@@ -45,8 +45,10 @@ cef-update:
 	@scripts/fetch-cef.sh --update
 	@echo "Next: make check, then make release and browse for a minute before committing scripts/fetch-cef.sh."
 
-## Regenerate Base.xcodeproj from project.yml (needed after adding or removing files).
-generate:
+## Regenerate Base.xcodeproj from project.yml (needed after adding or removing files). Chromium is fetched first:
+## Base links against the framework in Vendor/cef, and Xcode wants it in place before any build step runs, so on a
+## fresh checkout its own "Fetch Chromium" step comes too late. When it is there already this takes no time.
+generate: cef
 	@xcodegen generate --quiet
 
 build: generate
