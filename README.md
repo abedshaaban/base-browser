@@ -247,6 +247,39 @@ Chromium from source, or CEF's builds changing.
 [scripts/bench/README.md](scripts/bench/README.md) says how each figure is taken, what the pages are, and how
 Speedometer's score is read back.
 
+### Twenty real sites
+
+The four local pages are small. For a load closer to a working day, the same benchmark opened 20 real sites at
+once in each browser: GitHub (trending, a repository, its pull requests), MDN, React, Next.js and Python docs,
+Hacker News, Wikipedia, YouTube, a Trello board, Slack, Notion, Tailwind CSS and Vercel docs, BBC News, Reddit,
+Linear, GitHub Docs and Apple's SwiftUI documentation.
+
+```sh
+make bench ARGS="--launch-runs 0 --runs 3 --settle 40 --sites <the 20 addresses, comma-separated>"
+```
+
+Two runs on the same Apple M2 Mac with 16 GB, Base (build 49) against Chrome 158, both on 2026-11-30.
+Medians of 3 runs each; lower is better in every row.
+
+| | Run 1, Base | Run 1, Chrome | Run 2, Base | Run 2, Chrome |
+|---|---:|---:|---:|---:|
+| Memory, 40 s after the pages loaded | 2,098 MB | 1,855 MB | 2,078 MB | 1,932 MB |
+| Memory after a minute left alone | 1,983 MB | 1,995 MB | 1,966 MB | 1,887 MB |
+| CPU per minute while left alone | 6.4 s | 27.3 s | 5.5 s | 19.2 s |
+| Wake-ups per second | 83 | 296 | 75 | 294 |
+| Processor power while left alone | 33 mW | 192 mW | 25 mW | 133 mW |
+
+What it shows:
+
+- **Left alone, Base costs a fraction of what Chrome does**: about a quarter of the CPU time and wake-ups, and a
+  fifth of the power. Pages in tabs you aren't looking at are let rest, and Base runs no built-in
+  extensions of its own.
+- **Memory is about even.** The pages themselves took the same in both (about 1.8 GB in run 2). Base starts
+  some 150–240 MB higher just after loading, and is level with Chrome, or within 80 MB of it, a minute later.
+- **Real sites move.** They change from one load to the next and show different things to a new profile, so
+  Chrome's own memory ranged from 1.66 to 2.12 GB across runs. Compare runs taken close together, on a Mac that
+  isn't busy with much else (both of these ran beside other work, at a load average of about 12).
+
 ## Staying green
 
 ```sh
