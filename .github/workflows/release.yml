@@ -56,6 +56,14 @@ jobs:
             echo "::error::v$VERSION has been released already."
             exit 1
           fi
+          # Installed copies update only to a higher build number (the number of commits), so a
+          # release with no new commits since the last one would never reach anyone.
+          build=$(git rev-list --count HEAD)
+          last=$(git tag --list 'v*' --sort=-version:refname | head -1)
+          if [ -n "$last" ] && [ "$build" -le "$(git rev-list --count "$last")" ]; then
+            echo "::error::Nothing new since $last (build $build): push the commits for v$VERSION first."
+            exit 1
+          fi
 
       - name: Use Xcode 27.0
         run: sudo xcode-select -s /Applications/Xcode_27.0.app
