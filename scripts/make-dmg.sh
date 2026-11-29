@@ -1,34 +1,41 @@
 #!/bin/bash
-# Packs a built Base.app into a disk image to install from: Base and a link to Applications, side by
-# side, to drag one onto the other. The volume has Base's icon.
+# Packs a built Base.app into a disk image to install from: Base on the left, a link to Applications
+# on the right, over a picture with an arrow between them (scripts/dmg/background.html). The volume
+# has Base's icon. The window's layout is written by dmgbuild (scripts/dmg/requirements.txt), which
+# is installed into build/dmgbuild the first time.
 #   scripts/make-dmg.sh <Base.app> <output.dmg>
 set -euo pipefail
 
 APP="$1"
 OUT="$2"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 [ -d "$APP" ] || { echo "make-dmg: no app at $APP (build it with 'make release')"; exit 1; }
 
-WORK="$(mktemp -d)"
-MOUNT="$WORK/mount"
-trap 'hdiutil detach -quiet "$MOUNT" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+# dmgbuild needs Python 3.11 or newer; macOS's own python3 is older, Homebrew's is new enough.
+PYTHON=""
+for candidate in "${PYTHON3:-}" python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    [ -n "$candidate" ] || continue
+    if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+        PYTHON="$candidate"; break
+    fi
+done
+[ -n "$PYTHON" ] || { echo "make-dmg: needs Python 3.11 or newer (brew install python)"; exit 1; }
 
-# What goes in it.
-mkdir -p "$WORK/stage"
-ditto "$APP" "$WORK/stage/Base.app"
-ln -s /Applications "$WORK/stage/Applications"
-
-# A writable image first, to give the volume its icon; then a compressed, read-only one.
-hdiutil create -quiet -volname Base -fs HFS+ -srcfolder "$WORK/stage" -format UDRW "$WORK/base.dmg"
-mkdir -p "$MOUNT"
-# Hidden from Finder while it is open: nothing appears on the desktop.
-hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$MOUNT" "$WORK/base.dmg"
-if [ -f "$APP/Contents/Resources/AppIcon.icns" ]; then
-    cp "$APP/Contents/Resources/AppIcon.icns" "$MOUNT/.VolumeIcon.icns"
-    "$(xcrun -f SetFile)" -a C "$MOUNT"
+TOOLS="$(dirname "$OUT")/dmgbuild"
+STAMP="$TOOLS/.installed"
+if ! cmp -s "$HERE/dmg/requirements.txt" "$STAMP"; then
+    "$PYTHON" -m venv --clear "$TOOLS"
+    "$TOOLS/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --require-hashes \
+        -r "$HERE/dmg/requirements.txt"
+    cp "$HERE/dmg/requirements.txt" "$STAMP"
 fi
-hdiutil detach -quiet "$MOUNT"
+
+ICON="$APP/Contents/Resources/AppIcon.icns"
+[ -f "$ICON" ] || ICON=""
 
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"
-hdiutil convert -quiet "$WORK/base.dmg" -format ULFO -o "$OUT"
+"$TOOLS/bin/dmgbuild" -s "$HERE/dmg/settings.py" \
+    -D app="$APP" -D icon="$ICON" -D background="$HERE/dmg/background.png" \
+    Base "$OUT"
 echo "Built $OUT"

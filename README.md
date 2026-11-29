@@ -119,9 +119,16 @@ and never another app called Base. Tabs, spaces, bookmarks and settings live in
 `~/Library/Application Support/Base`, so they carry over from build to build. The build number in Base → About Base
 is the number of commits, so two builds can be told apart.
 
-`make dmg` makes a disk image with Base and a link to Applications, to drag one onto the other. Being signed ad hoc
-and not notarized, a copy downloaded on another Mac is stopped by Gatekeeper the first time: open it from the
-Finder with right-click → Open (or System Settings → Privacy & Security → Open Anyway).
+`make dmg` makes a disk image with Base and a link to Applications, to drag one onto the other. Its window (the
+picture with the arrow, where the icons sit) is laid out by [dmgbuild](https://github.com/dmgbuild/dmgbuild), which
+needs Python 3.11 or newer (`brew install python`) and installs itself into `build/dmgbuild` the first time. The
+picture is drawn in `scripts/dmg/background.html`; after changing it, run `scripts/dmg/render-background.sh` and
+commit the two pictures it makes.
+
+Base isn't notarized, so a copy downloaded on another Mac is stopped by Gatekeeper the first time ("Base Not
+Opened"). Since macOS 15, right-click → Open no longer gets past it. Instead, after that first try, open System
+Settings → Privacy & Security, scroll down to the message about Base and click Open Anyway. Or, in Terminal:
+`xattr -dr com.apple.quarantine /Applications/Base.app`. Updates installed by Base itself aren't stopped.
 
 ### Releases and updates
 

@@ -64,6 +64,8 @@ jobs:
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
           command -v cmake >/dev/null || brew install cmake
+          # The disk image's window is laid out with dmgbuild, which needs Python 3.11 or newer.
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || brew install python
 
       # Chromium is a 140 MB download plus a minute of compiling; kept until scripts/fetch-cef.sh changes.
       - uses: actions/cache@v5

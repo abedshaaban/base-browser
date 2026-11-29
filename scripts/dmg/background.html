@@ -1,0 +1,55 @@
+<!doctype html>
+<!--
+  The picture behind the icons in Base's disk image (scripts/make-dmg.sh). Finder draws the two icons
+  and their names on top: Base centred at (170, 184), Applications at (470, 184), 128 points each,
+  with each name centred about 84 points below its icon's centre.
+
+  Finder writes those names in black in Light Mode and in white in Dark Mode, whatever is behind
+  them. The plates under them are a lavender exactly halfway between, in contrast, so either reads
+  (4.6 : 1 both ways).
+
+  After a change, make the two pictures again (Google Chrome, nothing else needed):
+    scripts/dmg/render-background.sh
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 640px; height: 400px; overflow: hidden; }
+  body {
+    position: relative;
+    background:
+      radial-gradient(420px 300px at 12% 10%, rgba(95, 212, 255, .30), transparent 70%),
+      radial-gradient(460px 320px at 92% 95%, rgba(255, 111, 168, .32), transparent 70%),
+      radial-gradient(700px 420px at 50% 40%, #2a1b7a, #120c33 75%);
+  }
+  svg { position: absolute; inset: 0; }
+  .plate {
+    position: absolute; top: 257px; height: 22px; border-radius: 11px; transform: translateX(-50%);
+    background: rgb(122, 106, 186); box-shadow: 0 1px 6px rgba(10, 6, 40, .35);
+  }
+  .caption {
+    position: absolute; left: 0; right: 0; bottom: 46px; text-align: center;
+    color: rgba(236, 232, 255, .78); font: 500 14px system-ui, -apple-system, sans-serif; letter-spacing: .01em;
+  }
+</style>
+</head>
+<body>
+  <svg width="640" height="400" viewBox="0 0 640 400" aria-hidden="true">
+    <defs>
+      <linearGradient id="trail" x1="0" x2="1">
+        <stop offset="0" stop-color="#5fd4ff"/>
+        <stop offset="1" stop-color="#ff6fa8"/>
+      </linearGradient>
+      <marker id="head" markerWidth="12" markerHeight="12" refX="7" refY="6" orient="auto">
+        <path d="M1,1 L8,6 L1,11" fill="none" stroke="#ff6fa8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+    <path d="M242 172 C 292 128, 346 128, 392 168" fill="none" stroke="url(#trail)" stroke-width="3"
+          stroke-linecap="round" stroke-dasharray="2 9" marker-end="url(#head)"/>
+  </svg>
+  <div class="plate" style="left: 170px; width: 52px"></div>
+  <div class="plate" style="left: 470px; width: 98px"></div>
+  <div class="caption">Drag Base into Applications</div>
+</body>
+</html>
