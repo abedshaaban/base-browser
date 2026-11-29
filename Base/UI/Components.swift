@@ -82,6 +82,8 @@ struct ToolbarIconButton: View {
     let systemImage: String
     var help: String = ""
     var isEnabled = true
+    /// Kept highlighted while something it opened (a popover) is showing.
+    var isHighlighted = false
     let action: () -> Void
     @State private var isHovered = false
 
@@ -90,17 +92,47 @@ struct ToolbarIconButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 28, height: 28)
-                .background(
-                    isHovered && isEnabled ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarIconButtonStyle(isHighlighted: isEnabled && (isHovered || isHighlighted)))
         .pointerStyle(isEnabled ? .link : nil)
         .foregroundStyle(isEnabled ? .primary : .tertiary)
         .disabled(!isEnabled)
         .onHover { isHovered = $0 }
         .help(help)
+    }
+}
+
+/// The look of a toolbar icon under the pointer, and while pressed.
+struct ToolbarIconButtonStyle: ButtonStyle {
+    let isHighlighted: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.toolbarHover(isHighlighted || configuration.isPressed, isPressed: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// The rounded background a toolbar icon gets under the pointer: a soft white wash, lighter than
+    /// the tinted sidebar or bar behind it (a dark gray would muddy the space's colour), with a hairline
+    /// shadow so it still shows on white. In Dark Mode, a faint light wash.
+    func toolbarHover(_ isOn: Bool, isPressed: Bool = false) -> some View {
+        modifier(ToolbarHoverBackground(isOn: isOn, isPressed: isPressed))
+    }
+}
+
+private struct ToolbarHoverBackground: ViewModifier {
+    let isOn: Bool
+    let isPressed: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
+        content.background {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.white.opacity(isOn ? (isDark ? (isPressed ? 0.2 : 0.13) : (isPressed ? 0.85 : 0.6)) : 0))
+                .shadow(color: .black.opacity(isOn && !isDark ? 0.08 : 0), radius: 1, y: 0.5)
+                .animation(.easeOut(duration: 0.12), value: isOn)
+        }
     }
 }

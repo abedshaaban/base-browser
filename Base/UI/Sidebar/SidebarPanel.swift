@@ -175,7 +175,7 @@ private struct SidebarTopRowMenu: View {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 28, height: 28)
-                .background(isHovered ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 6))
+                .toolbarHover(isHovered)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
