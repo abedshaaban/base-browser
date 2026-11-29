@@ -103,7 +103,8 @@ extension BrowserStore {
             } else if let folder = items.compactMap(\.folder).first(where: { context.earlierFolders.contains($0.id) && $0.name == bookmark.title }) {
                 added += addPinned(bookmark.children, to: &folder.children, depth: depth + 1, context)
             } else {
-                let folder = PinnedFolder(name: bookmark.title.isEmpty ? PinnedFolder.defaultName : bookmark.title)
+                // Closed: a sidebar of many open folders is a long list to scroll through.
+                let folder = PinnedFolder(name: bookmark.title.isEmpty ? PinnedFolder.defaultName : bookmark.title, isCollapsed: true)
                 let count = addPinned(bookmark.children, to: &folder.children, depth: depth + 1, context)
                 if count > 0 { items.append(.folder(folder)) }
                 added += count

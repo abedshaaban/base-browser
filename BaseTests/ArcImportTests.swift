@@ -111,6 +111,8 @@ struct ArcImportTests {
         // ("arc://") aren't web pages and stay behind.
         #expect(titles(work.pinnedItems) == ["Renamed", "[Project]", "  Two", "  [Deeper]", "    [Deepest]", "      Three", "Left"])
         #expect(work.pinnedListTabs.allSatisfy { $0.pinnedPage?.url == $0.url && $0.profileID == profileID })
+        // Folders come in closed.
+        #expect(work.allFolders.allSatisfy { $0.folder.isCollapsed })
         #expect(work.tabURLs == ["https://today.test/"])
         #expect(store.favoriteURLs == ["https://mail.test/"])
         #expect(store.favorites.allSatisfy { $0.profileID == profileID && $0.pinnedPage == nil })
