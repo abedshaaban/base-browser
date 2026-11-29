@@ -45,6 +45,10 @@ final class FaviconLoader {
     /// small file read per site, the first time it is asked for.
     func cached(for url: URL?) -> NSImage? {
         guard let key = Self.key(for: url) else { return nil }
+        return cached(key: key)
+    }
+
+    private func cached(key: String) -> NSImage? {
         if let image = images[key] { return image }
         guard !notOnDisk.contains(key), !isMiss(key) else { return nil }
         guard let file = file(for: key), let image = NSImage(contentsOf: file) else {
@@ -91,6 +95,16 @@ final class FaviconLoader {
         return image
     }
 
+    /// A site's icon brought over from another browser (`BrowserImporter.readFavicons`), kept like
+    /// one Base found itself. A site Base already has an icon for keeps its own.
+    func addImported(_ data: Data, forSite key: String) {
+        guard cached(key: key) == nil, inFlight[key] == nil, let image = Self.thumbnail(from: data) else { return }
+        images[key] = image
+        misses[key] = nil
+        notOnDisk.remove(key)
+        store(image, for: key)
+    }
+
     /// Forgets every icon, in memory and on disk.
     func removeAll() {
         generation += 1
@@ -112,13 +126,13 @@ final class FaviconLoader {
     // MARK: Rules
 
     /// One icon per site: scheme, host and port, so an http page can't supply the icon shown for https.
-    static func key(for url: URL?) -> String? {
+    nonisolated static func key(for url: URL?) -> String? {
         guard let url, isFetchable(url), let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
         return "\(url.scheme?.lowercased() ?? "")://\(host)" + (url.port.map { ":\($0)" } ?? "")
     }
 
     /// A page names its own icon, so the address is untrusted: only the web, never `file:` or `data:`.
-    static func isFetchable(_ url: URL) -> Bool {
+    nonisolated static func isFetchable(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 

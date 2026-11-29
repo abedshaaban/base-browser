@@ -52,13 +52,21 @@ final class BrowserImportModel {
         statuses = [:]
         defer { isRunning = false }
 
+        // The pages brought over, for their icons.
+        var pages: [URL] = []
         for kind in ImportKind.available(for: source) where kinds.contains(kind) {
+            // Icons before cookies: those may wait on a keychain prompt.
+            if kind == .cookies {
+                await importFavicons(for: pages, from: source, into: store, profileID: profileID)
+                pages = []
+            }
             statuses[kind] = .running(nil)
             do {
                 switch kind {
                 case .spaces:
                     let sidebar = try await BrowserImporter.readArcSidebar(source)
                     let summary = store.importArcSidebar(sidebar, into: profileID)
+                    pages += Self.tabs(in: store, profileID: profileID).compactMap(Self.address(of:))
                     if !summary.isEmpty {
                         statuses[kind] = .done(Self.described(summary))
                     } else {
@@ -67,10 +75,12 @@ final class BrowserImportModel {
                 case .bookmarks:
                     let tree = try await BrowserImporter.readBookmarks(source)
                     let count = store.bookmarks.importFolder(named: BrowserImporter.folderName(for: source), children: tree)
+                    pages += Self.addresses(in: tree)
                     statuses[kind] = count == 0 ? .nothing("No bookmarks found") : .done(Self.counted(count, "bookmark"))
                 case .history:
                     let visits = try await BrowserImporter.readHistory(source)
                     await history.importVisits(visits, profileID: profileID)
+                    pages += visits.map(\.url)
                     statuses[kind] = visits.isEmpty ? .nothing("No history found") : .done(Self.counted(visits.count, "page"))
                 case .cookies:
                     let filter = DomainFilter(domainFilter)
@@ -88,6 +98,52 @@ final class BrowserImportModel {
                 statuses[kind] = .failed(error.localizedDescription, needsFullDiskAccess: false)
             }
         }
+        await importFavicons(for: pages, from: source, into: store, profileID: profileID)
+    }
+
+    // MARK: Icons
+
+    /// Brings over the browser's icons for the imported pages, so tabs that haven't loaded yet show
+    /// theirs. A tab whose site the browser had no icon for asks the site, as a loaded page would.
+    /// Nothing to report: a missing icon is the globe there was before.
+    private func importFavicons(for pages: [URL], from source: CookieSource, into store: BrowserStore, profileID: UUID) async {
+        guard !pages.isEmpty else { return }
+        let icons = (try? await BrowserImporter.readFavicons(source, pages: pages)) ?? ImportedFavicons()
+        let loader = FaviconLoader.shared
+        for (site, data) in icons.sites { loader.addImported(data, forSite: site) }
+
+        var unknown: [String: (page: URL, tabs: [Tab])] = [:]
+        for tab in Self.tabs(in: store, profileID: profileID) where tab.favicon == nil {
+            guard let url = Self.address(of: tab) else { continue }
+            if let data = icons.pages[url.absoluteString], let image = FaviconLoader.thumbnail(from: data) {
+                tab.favicon = image
+            } else if let image = loader.cached(for: url) {
+                tab.favicon = image
+            } else if let site = FaviconLoader.key(for: url) {
+                unknown[site, default: (url, [])].tabs.append(tab)
+            }
+        }
+        // Not waited for: the rest of the import doesn't hang on slow sites.
+        for (page, tabs) in unknown.values {
+            Task {
+                guard let image = await loader.favicon(forPage: page, iconAddresses: [], isPrivate: false) else { return }
+                for tab in tabs where tab.favicon == nil { tab.favicon = image }
+            }
+        }
+    }
+
+    /// Every tab of the profile: in its spaces, and its favorites.
+    private static func tabs(in store: BrowserStore, profileID: UUID) -> [Tab] {
+        store.spaces.filter { $0.profileID == profileID }.flatMap(\.allTabs) + store.favorites.filter { $0.profileID == profileID }
+    }
+
+    /// Where a tab is, or goes when it loads.
+    private static func address(of tab: Tab) -> URL? {
+        tab.url ?? tab.pinnedPage?.url
+    }
+
+    private static func addresses(in bookmarks: [Bookmark]) -> [URL] {
+        bookmarks.flatMap { bookmark in [bookmark.url].compactMap(\.self) + addresses(in: bookmark.children) }
     }
 
     /// "4 spaces, 120 tabs"; "3 tabs" when every space was there already.

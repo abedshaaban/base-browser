@@ -98,6 +98,26 @@ nonisolated enum BrowserImporter {
         }
     }
 
+    /// The icons the browser keeps for `pages` and their sites. Safari keeps its icons in a cache of
+    /// its own making; its pages get theirs as they are opened, as other new pages do.
+    @concurrent
+    static func readFavicons(_ source: CookieSource, pages: [URL]) async throws -> ImportedFavicons {
+        guard !pages.isEmpty else { return ImportedFavicons() }
+        let directory = source.profileDirectory
+        switch source.format {
+        case .chromium:
+            let database = directory.appending(path: "Favicons")
+            guard FileManager.default.fileExists(atPath: database.path) else { return ImportedFavicons() }
+            return try TemporaryCopy.withCopy(of: database) { try FaviconReader.readChromium(databaseAt: $0, pages: pages) }
+        case .firefox:
+            let database = directory.appending(path: "favicons.sqlite")
+            guard FileManager.default.fileExists(atPath: database.path) else { return ImportedFavicons() }
+            return try TemporaryCopy.withCopy(of: database) { try FaviconReader.readFirefox(databaseAt: $0, pages: pages) }
+        case .safari:
+            return ImportedFavicons()
+        }
+    }
+
     /// The name of the folder imported bookmarks are filed under.
     static func folderName(for source: CookieSource) -> String {
         ["Default", ""].contains(source.profileName)
