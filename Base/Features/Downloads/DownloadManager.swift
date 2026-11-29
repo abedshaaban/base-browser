@@ -22,6 +22,12 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
         /// Started in a private window; forgotten when that window closes.
         var isPrivate = false
         var progress: Double = 0
+        /// False while the server hasn't said how big the file is: progress can't be told then.
+        var isSizeKnown = true
+        var receivedBytes: Int64 = 0
+        var totalBytes: Int64?
+        /// How long until it's done, at the speed it has been coming in; nil until that can be told.
+        var secondsLeft: Double?
         var state: State = .downloading
 
         var isActive: Bool { state == .downloading }
@@ -30,13 +36,20 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
     private(set) var items: [Item] = []
     /// Bumped to ask the toolbar button to open its popover (a download started, or the menu item was chosen).
     private(set) var revealRequest = 0
+    /// Counted up as downloads start and as they finish, for the toolbar button's little animations.
+    private(set) var startedCount = 0
+    private(set) var finishedCount = 0
 
     var activeItems: [Item] { items.filter(\.isActive) }
 
-    /// Average progress of the downloads still running, or nil when idle.
+    var isDownloading: Bool { items.contains(where: \.isActive) }
+
+    /// Average progress of the downloads still running, or nil when idle or when a running one's
+    /// size isn't known.
     var overallProgress: Double? {
         let active = activeItems
-        return active.isEmpty ? nil : active.map(\.progress).reduce(0, +) / Double(active.count)
+        guard !active.isEmpty, active.allSatisfy(\.isSizeKnown) else { return nil }
+        return active.map(\.progress).reduce(0, +) / Double(active.count)
     }
 
     // MARK: Actions
@@ -61,6 +74,23 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
 
     func revealInFinder(_ item: Item) {
         NSWorkspace.shared.activateFileViewerSelecting([item.destination])
+    }
+
+    /// Whether a finished download is still where it was saved (not moved or deleted since).
+    func fileExists(_ item: Item) -> Bool {
+        FileManager.default.fileExists(atPath: item.destination.path(percentEncoded: false))
+    }
+
+    func copySourceAddress(_ item: Item) {
+        guard let source = item.sourceURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(source.absoluteString, forType: .string)
+    }
+
+    /// Takes one download off the list; the file stays.
+    func remove(_ item: Item) {
+        guard !item.isActive else { return }
+        items.removeAll { $0.id == item.id }
     }
 
     /// Forgets finished, failed and cancelled downloads. Files on disk are left alone.
@@ -109,7 +139,7 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
     static func uniqueDestination(
         for suggestedFilename: String,
         in folder: URL,
-        exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path()) }
+        exists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
     ) -> URL {
         let name = safeFilename(suggestedFilename)
         let base = (name as NSString).deletingPathExtension
@@ -160,9 +190,10 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
     /// since neither file exists yet, and the second would replace the first.
     private func freeDestination(for suggestedFilename: String) -> URL {
         // Compared ignoring case, as the Mac's disks do: "Report.pdf" and "report.pdf" are one file.
-        let taken = Set(activeItems.map { $0.destination.standardizedFileURL.path().lowercased() })
+        let taken = Set(activeItems.map { $0.destination.standardizedFileURL.path(percentEncoded: false).lowercased() })
         return Self.uniqueDestination(for: suggestedFilename, in: URL.downloadsDirectory) { candidate in
-            taken.contains(candidate.standardizedFileURL.path().lowercased()) || FileManager.default.fileExists(atPath: candidate.path())
+            let path = candidate.standardizedFileURL.path(percentEncoded: false)
+            return taken.contains(path.lowercased()) || FileManager.default.fileExists(atPath: path)
         }
     }
 
@@ -170,6 +201,8 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
 
     /// Chromium's number for each download it runs, by item.
     private var chromiumDownloads: [UUID: Int] = [:]
+    /// Each running download's speed, for the time left.
+    private var estimates: [UUID: DownloadEstimate] = [:]
 
     private func item(forChromiumDownload identifier: Int) -> UUID? {
         chromiumDownloads.first { $0.value == identifier }?.key
@@ -186,19 +219,38 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
         )
         items.insert(item, at: 0)
         chromiumDownloads[item.id] = identifier
+        startedCount += 1
         revealRequest += 1
         return destination.path
     }
 
-    func chromiumDownload(_ identifier: Int, didProgress fraction: Double, state: Int) {
+    // The parameters are the bridge protocol's.
+    // swiftlint:disable:next function_parameter_count
+    func chromiumDownload(_ identifier: Int, didProgress fraction: Double, received: Int64, total: Int64, bytesPerSecond: Int64, state: Int) {
         guard let id = item(forChromiumDownload: identifier) else { return }
         switch state {
         case 0:
-            update(id) { if $0.isActive, fraction - $0.progress >= Self.progressStep { $0.progress = fraction } }
+            var estimate = estimates[id] ?? DownloadEstimate()
+            estimate.add(speed: Double(bytesPerSecond))
+            let refreshes = estimate.isDue(at: .now)
+            if refreshes { estimate.shown(at: .now) }
+            estimates[id] = estimate
+            update(id) { item in
+                guard item.isActive else { return }
+                // A negative fraction: the size isn't known (yet).
+                item.isSizeKnown = fraction >= 0
+                if fraction - item.progress >= Self.progressStep { item.progress = fraction }
+                // Sizes and time left change once a second, slow enough to read.
+                guard refreshes else { return }
+                item.receivedBytes = received
+                item.totalBytes = total > 0 ? total : nil
+                item.secondsLeft = total > 0 ? estimate.secondsLeft(remaining: total - received) : nil
+            }
         case 1:
             update(id) { $0.progress = 1 }
             if let item = items.first(where: { $0.id == id }) { Self.quarantine(item.destination, source: item.sourceURL) }
             finish(id, state: .finished)
+            finishedCount += 1
         case 2:
             finish(id, state: .cancelled)
         default:
@@ -211,11 +263,62 @@ final class DownloadManager: NSObject, ChromiumDownloadDelegate {
 
     private func finish(_ id: UUID, state: Item.State) {
         chromiumDownloads[id] = nil
+        estimates[id] = nil
         update(id) { $0.state = state }
     }
 
     private func update(_ id: UUID, _ change: (inout Item) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])
+    }
+}
+
+/// How fast a download has been coming in, and so how long it has to go.
+nonisolated struct DownloadEstimate {
+    /// Bytes a second, smoothed: Chromium's own figure swings with every burst of data, and a time
+    /// left that jumps from one minute to five and back can't be read.
+    private(set) var speed: Double?
+    private var shownAt: ContinuousClock.Instant?
+
+    /// The share of each new reading in the smoothed speed.
+    static let weight = 0.3
+
+    mutating func add(speed sample: Double) {
+        guard sample >= 0 else { return }
+        // Nothing yet: no speed to tell, rather than "forever".
+        if speed == nil, sample == 0 { return }
+        speed = speed.map { $0 + (sample - $0) * Self.weight } ?? sample
+    }
+
+    /// Whether the figures shown are a second old: the first are shown as soon as there are any.
+    func isDue(at now: ContinuousClock.Instant) -> Bool {
+        guard let shownAt else { return true }
+        return shownAt.duration(to: now) >= .seconds(1)
+    }
+
+    mutating func shown(at now: ContinuousClock.Instant) {
+        shownAt = now
+    }
+
+    /// Nil while nothing is coming in.
+    func secondsLeft(remaining bytes: Int64) -> Double? {
+        guard let speed, speed >= 1 else { return nil }
+        return Double(max(0, bytes)) / speed
+    }
+
+    /// "About 20 seconds left", rounded the way people say it.
+    static func text(secondsLeft seconds: Double) -> String {
+        switch seconds {
+        case ..<5:
+            return "A few seconds left"
+        case ..<55:
+            return "About \(Int((seconds / 5).rounded()) * 5) seconds left"
+        case ..<(60 * 59.5):
+            let minutes = max(1, Int((seconds / 60).rounded()))
+            return minutes == 1 ? "About a minute left" : "About \(minutes) minutes left"
+        default:
+            let hours = Int((seconds / 3600).rounded())
+            return hours == 1 ? "About an hour left" : "About \(hours) hours left"
+        }
     }
 }

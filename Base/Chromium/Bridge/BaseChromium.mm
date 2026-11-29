@@ -1020,7 +1020,12 @@ class PageClient : public CefClient,
         // Session: a page closed meanwhile is waiting for its downloads to end (see Close).
         DownloadChanged(identifier, state == 0);
         int percent = download_item->GetPercentComplete();
-        [gDownloadDelegate chromiumDownload:identifier didProgress:(percent < 0 ? -1.0 : percent / 100.0) state:state];
+        [gDownloadDelegate chromiumDownload:identifier
+                                didProgress:(percent < 0 ? -1.0 : percent / 100.0)
+                                   received:download_item->GetReceivedBytes()
+                                      total:download_item->GetTotalBytes()
+                             bytesPerSecond:download_item->GetCurrentSpeed()
+                                      state:state];
     }
 
     // Find

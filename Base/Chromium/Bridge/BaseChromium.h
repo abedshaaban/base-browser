@@ -22,7 +22,13 @@ NS_ASSUME_NONNULL_BEGIN
                                    page:(nullable ChromiumPage *)page
                               isPrivate:(BOOL)isPrivate;
 /// `state`: 0 in progress, 1 finished, 2 cancelled, 3 failed. `fraction` is 0…1, or -1 when unknown.
-- (void)chromiumDownload:(NSInteger)identifier didProgress:(double)fraction state:(NSInteger)state;
+/// `received` bytes so far of `total` (0 when unknown), coming in at `bytesPerSecond` lately.
+- (void)chromiumDownload:(NSInteger)identifier
+             didProgress:(double)fraction
+                received:(int64_t)received
+                   total:(int64_t)total
+          bytesPerSecond:(int64_t)bytesPerSecond
+                   state:(NSInteger)state;
 @end
 
 /// One cookie to add to a profile.

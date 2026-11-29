@@ -217,6 +217,14 @@ struct DownloadDestinationTests {
         #expect(name("LICENSE", existing: ["LICENSE"]) == "LICENSE 1")
     }
 
+    /// On the real disk, with a name that has spaces: a file already there is seen, and kept.
+    @Test func seesExistingFilesWithSpacesInTheirNames() throws {
+        let downloads = TestSupport.temporaryDirectory()
+        try Data("first".utf8).write(to: downloads.appending(path: "Quarterly Report.zip"))
+        let next = DownloadManager.uniqueDestination(for: "Quarterly Report.zip", in: downloads)
+        #expect(next.lastPathComponent == "Quarterly Report 1.zip")
+    }
+
     /// A server chooses the suggested name, so it must not be able to pick where the file lands.
     @Test(arguments: [
         ("../../.zshrc", "zshrc"),
