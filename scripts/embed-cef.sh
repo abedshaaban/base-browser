@@ -14,7 +14,10 @@ VERSION="$(cat "$CEF/.version")"
 DEST="$BUILT_PRODUCTS_DIR/$FRAMEWORKS_FOLDER_PATH"
 FRAMEWORK="$DEST/Chromium Embedded Framework.framework"
 HELPER_SOURCE="$SRCROOT/ChromiumHelper"
-SIGN_ARGS=(--force --sign - --timestamp=none)
+# Signed with whatever Xcode signs the app with: ad hoc ("-") unless a build names a certificate
+# (SIGN_IDENTITY in the Makefile; the release workflow does).
+SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+SIGN_ARGS=(--force --sign "$SIGN_IDENTITY" --timestamp=none)
 HARDENED=0
 if [ "${ENABLE_HARDENED_RUNTIME:-NO}" = "YES" ]; then
     HARDENED=1
@@ -33,7 +36,7 @@ FRAMEWORK_STAMP="$DERIVED_FILE_DIR/cef-framework-$CONFIGURATION.version"
 # itself is in, and Base is in English only, so the rest were never read: only English is copied.
 # Which language a site answers in is another matter (the Accept-Language header) and doesn't change.
 LANGUAGES="en"
-FRAMEWORK_CONTENT="$VERSION languages=$LANGUAGES"
+FRAMEWORK_CONTENT="$VERSION languages=$LANGUAGES signed=$SIGN_IDENTITY"
 if [ ! -d "$FRAMEWORK/Versions/A" ] || [ "$(cat "$FRAMEWORK_STAMP" 2>/dev/null)" != "$FRAMEWORK_CONTENT" ]; then
     rm -rf "$FRAMEWORK"
     mkdir -p "$FRAMEWORK/Versions/A"
@@ -88,9 +91,11 @@ if [ ! -f "$BINARY" ] || [ ! -f "$START" ] || [ "$HELPER_SOURCE/main.cc" -nt "$B
     fi
     printf '%s' "$VERSION" >"$STAMP"
 fi
-if [ ! -f "$DEST/$START_NAME" ] || [ "$START" -nt "$DEST/$START_NAME" ]; then
+START_STAMP="$DERIVED_FILE_DIR/start-$CONFIGURATION.signed"
+if [ ! -f "$DEST/$START_NAME" ] || [ "$START" -nt "$DEST/$START_NAME" ] || [ "$(cat "$START_STAMP" 2>/dev/null)" != "$SIGN_IDENTITY" ]; then
     cp "$START" "$DEST/$START_NAME"
     codesign "${SIGN_ARGS[@]}" "$DEST/$START_NAME"
+    printf '%s' "$SIGN_IDENTITY" >"$START_STAMP"
 fi
 
 # Chromium looks for these four by name, next to the framework. Each gets only the entitlements its
@@ -108,7 +113,7 @@ for entry in "::Helper" " (Alerts):.alerts:Helper" " (GPU):.gpu:Helper-JIT" " (R
     executable="$app/Contents/MacOS/$name"
     # What the helper was signed with last time; a change to either means signing it again.
     signed_stamp="$DERIVED_FILE_DIR/helper$id_suffix-$CONFIGURATION.signed"
-    signed_with="$HARDENED $(cksum <"$entitlements")"
+    signed_with="$HARDENED $SIGN_IDENTITY $(cksum <"$entitlements")"
     if [ -f "$executable" ] && [ ! "$BINARY" -nt "$executable" ] && [ ! "$HELPER_SOURCE/Info.plist" -nt "$app/Contents/Info.plist" ] \
         && [ "$(cat "$signed_stamp" 2>/dev/null)" = "$signed_with" ]; then
         continue

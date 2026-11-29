@@ -6,8 +6,9 @@
 	<key>com.apple.security.app-sandbox</key>
 	<false/>
 	<!-- Lets the hardened runtime (Release builds) load the Chromium framework. Base is signed ad hoc,
-	     so there is no team for macOS to match the framework against and it is refused otherwise.
-	     Remove this once Base and the framework are signed with a real Developer ID. -->
+	     or with a self-made certificate for releases, so there is no team for macOS to match the
+	     framework against and it is refused otherwise. Remove this once Base and the framework are
+	     signed with a real Developer ID. -->
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 	<!-- Needed under the hardened runtime (Release builds) for sites the user allows to use these. -->

@@ -7,7 +7,12 @@ APP       := $(DERIVED)/Build/Products/Debug/Base.app
 RELEASE_APP := $(DERIVED)/Build/Products/Release/Base.app
 XCODEBUILD := xcodebuild -project $(PROJECT) -scheme $(SCHEME) -derivedDataPath $(DERIVED)
 BUILD_LOG := $(DERIVED)/check.log
-VERSION   := $(shell awk '/MARKETING_VERSION/ { print $$2 }' project.yml)
+# The version people see (Base → About Base). `make dmg VERSION=0.2.0` builds another without editing project.yml;
+# the release workflow passes the one it was given.
+VERSION   ?= $(shell awk '/MARKETING_VERSION/ { print $$2 }' project.yml)
+# What Release builds are signed with: ad hoc by default. The release workflow names its certificate here, so
+# every published version has the same identity and macOS keeps the keychain access and permissions across updates.
+SIGN_IDENTITY ?= -
 # The build number goes up with every commit, so each build people run can be told apart (Base → About Base).
 BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 INSTALL_DIR := /Applications
@@ -53,7 +58,8 @@ run: build
 ## Optimised build with the hardened runtime, for everyday use: build/Build/Products/Release/Base.app
 ## The signature check covers the Chromium framework and helper apps inside it.
 release: generate
-	@$(XCODEBUILD) -configuration Release build -quiet CURRENT_PROJECT_VERSION=$(BUILD_NUMBER)
+	@$(XCODEBUILD) -configuration Release build -quiet CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) MARKETING_VERSION=$(VERSION) \
+		CODE_SIGN_IDENTITY="$(SIGN_IDENTITY)"
 	@codesign --verify --deep --strict $(RELEASE_APP)
 	@echo "Built $(RELEASE_APP) ($(VERSION), build $(BUILD_NUMBER))"
 	@scripts/fetch-cef.sh --age

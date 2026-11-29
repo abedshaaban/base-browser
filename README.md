@@ -105,10 +105,11 @@ process would otherwise hold a copy. A helper's sandbox still comes first. The o
 framework, `libBaseHelperStart.dylib` (`ChromiumHelper/start.c`), does nothing but turn it on, and
 `scripts/embed-cef.sh` refuses to build a helper that lists them in another order.
 
-Builds are signed ad hoc (no Apple developer account). The Release build uses the hardened runtime, so other
-programs can't inject code into Base or attach a debugger to it. Because an ad hoc signature has no team for macOS
-to match, Base and its helpers carry one exception, `disable-library-validation`, without which they could not load
-the Chromium framework; the page and graphics helpers may also create machine code as they run (`allow-jit`), which
+Builds are signed ad hoc (no Apple developer account), and releases with a self-made certificate (see
+[Releases and updates](#releases-and-updates)). The Release build uses the hardened runtime, so other programs can't
+inject code into Base or attach a debugger to it. Because neither signature has a team for macOS to match, Base and
+its helpers carry one exception, `disable-library-validation`, without which they could not load the Chromium
+framework; the page and graphics helpers may also create machine code as they run (`allow-jit`), which
 JavaScript needs. Each file in `ChromiumHelper/` and `Base/Resources/Base.entitlements` says why its entries are there.
 
 ### Installing
@@ -121,6 +122,30 @@ is the number of commits, so two builds can be told apart.
 `make dmg` makes a disk image with Base and a link to Applications, to drag one onto the other. Being signed ad hoc
 and not notarized, a copy downloaded on another Mac is stopped by Gatekeeper the first time: open it from the
 Finder with right-click → Open (or System Settings → Privacy & Security → Open Anyway).
+
+### Releases and updates
+
+Releases are built on GitHub: Actions → Release → Run workflow, with a version such as `0.2.0`
+(`.github/workflows/release.yml`). It builds Base with Xcode 27.0, packs the disk image and publishes both as the
+release `v0.2.0`, with an `appcast.xml` beside them. The build number is the number of commits, as in local builds.
+
+Installed copies find new versions through Sparkle (`Base/App/Updates.swift`). Once a day they read the latest
+release's `appcast.xml`; when it lists a newer build, Base says so and installs it if the user agrees, or right away
+from Base → Check for Updates…. A Debug build doesn't check, and neither does a copy run against a scratch profile.
+
+Two keys keep this safe, both kept as the repository's Actions secrets:
+
+- `SPARKLE_PRIVATE_KEY` signs each disk image. Base installs only what that key signed (its public half is
+  `SUPublicEDKey` in `Base/Resources/Info.plist`). Lose it and installed copies can't be updated any more, so it is
+  also in the login keychain of the Mac it was made on: Sparkle's `generate_keys --account base-browser -x <file>`
+  exports it.
+- `BASE_SIGNING_P12` and `BASE_SIGNING_PASSWORD` are the certificate "Base Release Signing" (self-made, valid
+  until 2046). Every release signed with it has the same identity, so macOS keeps Base's keychain access and the
+  permissions people gave it (camera, microphone, folders) from one version to the next. A copy is in the same
+  login keychain.
+
+A release is still not notarized: the first time it is opened on a Mac, Gatekeeper stops it as described above.
+Updates installed by Base itself are not stopped.
 
 The app icon is drawn by `scripts/app-icon.swift`; `make icon` redraws `Base/Resources/Assets.xcassets` after
 changing it.
