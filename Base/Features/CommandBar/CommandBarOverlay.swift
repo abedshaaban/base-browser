@@ -24,6 +24,7 @@ struct CommandBarOverlay: View {
 
 private struct CommandBarPanel: View {
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
     @State private var model: CommandBarModel
     private let store: BrowserStore
 
@@ -72,9 +73,18 @@ private struct CommandBarPanel: View {
                 .padding(6)
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        // Solid: see-through, it took the page's colors and greyed out over a light page, and
+        // its text was hard to read.
+        .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.1))
+        )
         .shadow(color: .black.opacity(0.3), radius: 30, y: 14)
+    }
+
+    private var surface: Color {
+        colorScheme == .dark ? Color(red: 0.16, green: 0.16, blue: 0.17) : .white
     }
 }
 
