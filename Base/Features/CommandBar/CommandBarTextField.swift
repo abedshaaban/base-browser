@@ -27,6 +27,12 @@ struct CommandBarTextField: NSViewRepresentable {
             editor.string = full
             editor.setSelectedRange(NSRange(location: typedLength, length: (full as NSString).length - typedLength))
         }
+        model.onShowText = { [weak field] text, unselected in
+            guard let editor = field?.currentEditor() as? NSTextView else { return }
+            // Set directly, so the results stay those of what was typed until the user types again.
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: unselected, length: (text as NSString).length - unselected))
+        }
         return field
     }
 

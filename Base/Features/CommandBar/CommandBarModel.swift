@@ -40,6 +40,9 @@ final class CommandBarModel {
 
     /// Called to show an inline completion: (full text, typed prefix).
     @ObservationIgnored var onCompletion: ((String, String) -> Void)?
+    /// Called to put a row's address in the field as ↑/↓ reach it: (text, length of it to leave
+    /// unselected). Typing then edits that text.
+    @ObservationIgnored var onShowText: ((String, Int) -> Void)?
     @ObservationIgnored private weak var store: BrowserStore?
     @ObservationIgnored private var actions: [CommandBarAction] = []
     @ObservationIgnored private var tabMatches: [CommandBarItem] = []
@@ -107,7 +110,23 @@ final class CommandBarModel {
     func moveSelection(_ offset: Int) {
         guard !items.isEmpty else { return }
         selection = (selection + offset + items.count) % items.count
+        let (text, unselected) = fieldText(for: items[selection])
+        onShowText?(text, unselected)
     }
+
+    /// What the field shows with `item` selected by the keyboard: the address it opens, or, for the
+    /// row made from the typed text and for commands, what was typed (with its inline completion).
+    func fieldText(for item: CommandBarItem) -> (text: String, unselected: Int) {
+        let typed = (query, (query as NSString).length)
+        switch item {
+        case .open, .search, .command: return completion.map { ($0, typed.1) } ?? typed
+        case .tab(let tab, _): return tab.url.map { Self.whole($0.absoluteString) } ?? typed
+        case .history(let entry): return Self.whole(entry.url.absoluteString)
+        case .bookmark(let bookmark): return bookmark.url.map { Self.whole($0.absoluteString) } ?? typed
+        }
+    }
+
+    private static func whole(_ text: String) -> (String, Int) { (text, (text as NSString).length) }
 
     func activateSelection() {
         if items.indices.contains(selection) {

@@ -69,6 +69,26 @@ struct CommandBarModelTests {
         #expect(Set(tabRows) == ["tab:docs.swift.test", "tab:blog.swift.test"])
     }
 
+    /// ↑/↓ put the selected row's address in the field, to go to or edit; back on the first row the
+    /// typed text returns. The results stay those of the typed text.
+    @Test func arrowsShowTheSelectedAddressInTheField() throws {
+        let store = TestSupport.makeStore()
+        try TestSupport.openTabs(["https://docs.swift.test/guide", "https://unrelated.test/"], in: store)
+        let model = makeModel(store)
+        var shown: [String] = []
+        model.onShowText = { text, _ in shown.append(text) }
+        model.update(text: "swift", allowCompletion: false)
+        #expect(kinds(model) == ["search", "tab:docs.swift.test"])
+
+        model.moveSelection(1)
+        #expect(shown.last == "https://docs.swift.test/guide")
+        #expect(model.query == "swift")
+        #expect(kinds(model) == ["search", "tab:docs.swift.test"])
+
+        model.moveSelection(1)
+        #expect(shown.last == "swift")
+    }
+
     @Test func showsAtMostThreeOpenTabs() throws {
         let store = TestSupport.makeStore()
         try TestSupport.openTabs((1...6).map { "https://site\($0).match.test/" }, in: store)
