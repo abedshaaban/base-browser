@@ -63,7 +63,7 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         INFOPLIST_KEY_NSPrincipalClass: BaseApplication
         PRODUCT_BUNDLE_IDENTIFIER: com.abedshaaban.base
-        MARKETING_VERSION: 0.1.0
+        MARKETING_VERSION: 0.3.1
         CURRENT_PROJECT_VERSION: 1
         GENERATE_INFOPLIST_FILE: YES
         # Hand-written keys (URL schemes, permissions) are merged with the generated ones.
