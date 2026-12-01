@@ -221,6 +221,37 @@ struct PinningTests {
         #expect(store.recentlyClosed.first?.url?.absoluteString == "https://pinned.test/")
     }
 
+    @Test func closingTheLastRegularTabDoesNotReopenAPinnedTabThatWasPutAway() throws {
+        let store = TestSupport.makeStore()
+        let space = store.activeSpace
+        let live = store.openTab(url: try TestSupport.url("https://live.test/"))
+        store.pinToSpace(live)
+        TestSupport.wake(live)
+        let putAway = store.openTab(url: try TestSupport.url("https://put-away.test/"))
+        store.pinToSpace(putAway)
+        TestSupport.wake(putAway)
+        // Its × puts the page away; the space shows the other pinned tab.
+        store.dismiss(putAway)
+        #expect(putAway.isSuspended)
+        #expect(store.selectedTab?.id == live.id)
+
+        // A regular tab, then closed: the put-away tab sits right above it in the list, but the
+        // space goes back to a tab that still has its page.
+        let regular = store.openTab(url: try TestSupport.url("https://regular.test/"))
+        #expect(store.tabs(in: space).map(\.id) == [live.id, putAway.id, regular.id])
+        store.closeSelectedTab()
+        #expect(store.selectedTab?.id == live.id)
+        #expect(putAway.isSuspended)
+
+        // With no page left anywhere and no regular tab, nothing is selected rather than a pinned
+        // tab loading by itself.
+        let another = store.openTab(url: try TestSupport.url("https://another.test/"))
+        store.dismiss(live)
+        #expect(store.selectedTab?.id == another.id)
+        store.close(another)
+        #expect(store.selectedTab == nil)
+    }
+
     @Test func goingBackToAndUpdatingThePinnedPage() throws {
         let store = TestSupport.makeStore()
         let tab = store.openTab(url: try TestSupport.url("https://site.test/"))

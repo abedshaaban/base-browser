@@ -243,7 +243,9 @@ final class BrowserStore {
         if remember { rememberClosed(tab.record(in: nil)) }
 
         // A favorite can be showing in every space; any other tab only in its own. Each moves on
-        // to the tab that took its place in the list.
+        // to the tab that took its place in the list, unless that is a favorite or pinned tab with
+        // no page (put away with its ×, say): closing one tab shouldn't load another the user let
+        // go. Closing the last regular tab lands on the pinned tab above it, so this does happen.
         let showing = spaces.filter { $0.selectedTabID == tab.id }
         let indices = showing.map { space in tabs(in: space).firstIndex { $0.id == tab.id } ?? 0 }
         detach(tab)
@@ -251,7 +253,12 @@ final class BrowserStore {
 
         for (space, index) in zip(showing, indices) {
             let remaining = tabs(in: space)
-            space.selectedTabID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+            let neighbour = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+            if let neighbour, !neighbour.isSuspended || space.tabs.contains(where: { $0.id == neighbour.id }) {
+                space.selectedTabID = neighbour.id
+            } else {
+                space.selectedTabID = nextTab(in: space, leaving: [])?.id
+            }
         }
         scheduleSave()
     }

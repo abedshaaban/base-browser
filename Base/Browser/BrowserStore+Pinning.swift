@@ -109,14 +109,19 @@ extension BrowserStore {
         scheduleSave()
     }
 
-    /// Picks what a space shows once the tabs in `leaving` stop showing there: the most recently
-    /// used tab that still has its page, so nothing starts loading that the user didn't ask for,
-    /// else the most recently used regular tab.
+    /// Makes a space show what `nextTab` picks once the tabs in `leaving` stop showing there.
     func reselect(in space: Space, leaving: Set<UUID>) {
+        let next = nextTab(in: space, leaving: leaving)
+        if let next, space.id == activeSpaceID { select(next) } else { space.selectedTabID = next?.id }
+    }
+
+    /// What a space shows once the tabs in `leaving` stop showing there: the most recently used tab
+    /// that still has its page, so nothing starts loading that the user didn't ask for, else the
+    /// most recently used regular tab. Nil when neither is left.
+    func nextTab(in space: Space, leaving: Set<UUID>) -> Tab? {
         let others = tabs(in: space).filter { !leaving.contains($0.id) }
         let live = others.filter { !$0.isSuspended }.max { $0.lastActiveAt < $1.lastActiveAt }
-        let next = live ?? space.tabs.filter { !leaving.contains($0.id) }.max { $0.lastActiveAt < $1.lastActiveAt }
-        if let next, space.id == activeSpaceID { select(next) } else { space.selectedTabID = next?.id }
+        return live ?? space.tabs.filter { !leaving.contains($0.id) }.max { $0.lastActiveAt < $1.lastActiveAt }
     }
 
     /// The "/" on a row, or the menu: shows the tab's pinned page again.
